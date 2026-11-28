@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 from typing import List, Tuple
@@ -412,6 +414,272 @@ def _test_cli_parsing() -> None:
     assert a12.cmd == "walk" and a12.sprint is False
 
 
+def _test_cloud_policy_js() -> None:
+    policy_path = os.path.join(ROOT, "CloudShell", "scripts", "cloud_policy.js")
+    assert os.path.isfile(policy_path), f"Missing {policy_path}"
+    node = shutil.which("node")
+    if not node:
+        print("SKIP cloud_policy.js node tests (node not found)")
+        return
+
+    harness = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+const policySrc = fs.readFileSync(process.argv[1], "utf8");
+
+function makeSandbox(nativeRequestPointerLock) {
+    let now = 1000;
+    const listeners = new Map();
+    const dispatched = [];
+
+    function Document() {}
+    Document.prototype = {};
+    function HTMLCanvasElement() {}
+    HTMLCanvasElement.prototype = { getContext(type) { return { type }; } };
+    function Element() {}
+    Element.prototype = { requestPointerLock: nativeRequestPointerLock };
+
+    const videoEl = Object.create(Element.prototype);
+    videoEl.id = "WelinkGameVideo";
+    videoEl.readyState = 4;
+    videoEl.paused = false;
+    videoEl.getBoundingClientRect = () => ({ width: 1280, height: 720 });
+    videoEl.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
+
+    const doc = Object.create(Document.prototype);
+    doc.pointerLockElement = null;
+    doc.getElementById = (id) => (id === "WelinkGameVideo" ? videoEl : null);
+    doc.querySelectorAll = () => [videoEl];
+
+    class MouseEvent {
+        constructor(type, init = {}) {
+            this.type = type;
+            Object.assign(this, init);
+        }
+    }
+
+    const win = {
+        Document,
+        HTMLCanvasElement,
+        Element,
+        MouseEvent,
+        DOMException,
+        document: doc,
+        performance: { now: () => now },
+        getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+        addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, []);
+            listeners.get(type).push(fn);
+        },
+    };
+    win.window = win;
+
+    const ctx = vm.createContext(win);
+    vm.runInContext(policySrc, ctx, { filename: "cloud_policy.js" });
+
+    function fire(type, props = {}) {
+        let stopped = false;
+        let prevented = false;
+        const ev = {
+            type,
+            isTrusted: true,
+            timeStamp: props.timeStamp ?? now,
+            clientX: props.clientX ?? 0,
+            clientY: props.clientY ?? 0,
+            movementX: props.movementX ?? 0,
+            movementY: props.movementY ?? 0,
+            buttons: props.buttons ?? 0,
+            cancelable: props.cancelable ?? true,
+            stopImmediatePropagation() { stopped = true; },
+            preventDefault() { prevented = true; },
+        };
+        for (const fn of listeners.get(type) || []) fn(ev);
+        return { ev, stopped, prevented };
+    }
+
+    return {
+        win, doc, videoEl, dispatched, fire,
+        advance(ms) { now += ms; return now; },
+        getNow() { return now; },
+    };
+}
+
+(async () => {
+    // 1. Pure physical session (no click yet): requestPointerLock allowed and forces unadjustedMovement: true
+    {
+        const calls = [];
+        const env = makeSandbox(function (...args) {
+            calls.push(args);
+            return Promise.resolve("locked");
+        });
+        // Strict-mode SDK pattern: reassign method on element and chain .catch()
+        "use strict";
+        env.videoEl.requestPointerLock = env.videoEl.requestPointerLock || env.videoEl.webkitRequestPointerLock;
+        const res = await env.videoEl.requestPointerLock();
+        assert.strictEqual(res, "locked");
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls)), [[{ unadjustedMovement: true }]]);
+
+        // Explicit unadjustedMovement: false is preserved
+        await env.videoEl.requestPointerLock({ unadjustedMovement: false });
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[1])), [{ unadjustedMovement: false }]);
+
+        // Extra option properties are merged with unadjustedMovement: true
+        await env.videoEl.requestPointerLock({ customFlag: 1 });
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[2])), [{ customFlag: 1, unadjustedMovement: true }]);
+    }
+
+    // 2. Fallback on async NotSupportedError rejection AND sync NotSupportedError throw
+    {
+        const calls = [];
+        const env = makeSandbox(function (...args) {
+            calls.push(args);
+            if (args[0] && args[0].unadjustedMovement) {
+                return Promise.reject(new DOMException("unsupported", "NotSupportedError"));
+            }
+            return Promise.resolve("fallback-ok");
+        });
+        const res = await env.videoEl.requestPointerLock();
+        assert.strictEqual(res, "fallback-ok");
+        assert.strictEqual(calls.length, 2);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[0])), [{ unadjustedMovement: true }]);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(calls[1])), []);
+    }
+    {
+        const calls = [];
+        const env = makeSandbox(function (...args) {
+            calls.push(args);
+            if (args[0] && args[0].unadjustedMovement) {
+                throw new DOMException("unsupported sync", "NotSupportedError");
+            }
+            return undefined; // legacy non-Promise return still wrapped in Promise
+        });
+        const p = env.videoEl.requestPointerLock();
+        assert.strictEqual(typeof p.catch, "function");
+        await p;
+        assert.strictEqual(calls.length, 2);
+    }
+    {
+        // SecurityError must NOT trigger fallback retry
+        let count = 0;
+        const env = makeSandbox(function () {
+            count++;
+            return Promise.reject(new DOMException("no gesture", "SecurityError"));
+        });
+        await assert.rejects(() => env.videoEl.requestPointerLock(), { name: "SecurityError" });
+        assert.strictEqual(count, 1);
+    }
+
+    // 3. Automated vs physical gating (mousedown, pointerdown, keydown) + mouseenter behavior
+    {
+        const calls = [];
+        const env = makeSandbox(function (...args) {
+            calls.push(args);
+            return Promise.resolve("locked");
+        });
+        // Automated keydown blocks pointer lock and DOES synthesize mouseenter
+        env.advance(10);
+        env.win.__azpShellExpect();
+        env.fire("keydown");
+        assert.strictEqual(env.dispatched.length, 1);
+        assert.strictEqual(env.dispatched[0].type, "mouseenter");
+        await assert.rejects(() => env.videoEl.requestPointerLock(), { name: "NotAllowedError" });
+
+        // Foreground physical keydown does NOT synthesize mouseenter and DOES re-allow pointer lock
+        env.advance(10);
+        env.fire("keydown");
+        assert.strictEqual(env.dispatched.length, 1);
+        await env.videoEl.requestPointerLock();
+        assert.strictEqual(calls.length, 1);
+
+        // Automated click blocks pointer lock; automated pointerdown+mousedown do NOT re-allow it
+        env.advance(10);
+        env.win.__azpShellExpect(830, 440);
+        const tsPress = env.getNow();
+        env.fire("pointerdown", { clientX: 830, clientY: 440, timeStamp: tsPress });
+        env.fire("mousedown", { clientX: 830, clientY: 440, timeStamp: tsPress });
+        env.advance(5);
+        env.win.__azpShellExpect(830, 440);
+        const tsUp = env.getNow();
+        env.fire("pointerup", { clientX: 830, clientY: 440, timeStamp: tsUp });
+        env.fire("mouseup", { clientX: 830, clientY: 440, timeStamp: tsUp });
+        await assert.rejects(() => env.videoEl.requestPointerLock(), { name: "NotAllowedError" });
+
+        // Physical pointerdown at same coords (830, 440) right after release IS recognized as physical
+        env.advance(10);
+        env.fire("pointerdown", { clientX: 830, clientY: 440 });
+        await env.videoEl.requestPointerLock();
+        assert.strictEqual(calls.length, 2);
+
+        // Backgrounded keydown synthesizes mouseenter and does NOT bump lastPhysicalPressAt
+        env.advance(10);
+        env.win.__azpShellSetForeground(false);
+        env.win.__azpShellExpect(640, 360, 10, 0);
+        env.advance(10);
+        env.fire("keydown");
+        assert.strictEqual(env.dispatched.length, 2);
+        await assert.rejects(() => env.videoEl.requestPointerLock(), { name: "NotAllowedError" });
+    }
+
+    // 4. Scoped expected mouse entries do not corrupt later physical pointer-locked mousemoves at center
+    {
+        const env = makeSandbox(() => Promise.resolve());
+        env.win.__azpShellExpect(640, 360, 45, -20);
+        const tsAuto = env.advance(2);
+        const pm = env.fire("pointermove", { clientX: 640, clientY: 360, movementX: 0, movementY: 0, timeStamp: tsAuto });
+        const mm = env.fire("mousemove", { clientX: 640, clientY: 360, movementX: 0, movementY: 0, timeStamp: tsAuto });
+        assert.strictEqual(pm.ev.movementX, 45);
+        assert.strictEqual(pm.ev.movementY, -20);
+        assert.strictEqual(mm.ev.movementX, 45);
+        assert.strictEqual(mm.ev.movementY, -20);
+
+        // 50ms later (still within 1000ms TTL), physical pointer-locked move at exact same center (640, 360)
+        env.doc.pointerLockElement = env.videoEl;
+        env.advance(50);
+        const phys = env.fire("mousemove", { clientX: 640, clientY: 360, movementX: 12, movementY: -18 });
+        assert.strictEqual(phys.ev.movementX, 12);
+        assert.strictEqual(phys.ev.movementY, -18);
+
+        // Huge warp spike (> 300) during physical pointer lock is zeroed
+        env.advance(10);
+        const spike = env.fire("mousemove", { clientX: 640, clientY: 360, movementX: 627, movementY: -450 });
+        assert.strictEqual(spike.ev.movementX, 0);
+        assert.strictEqual(spike.ev.movementY, 0);
+
+        // Normal fast flick (<= 300) is NOT zeroed
+        env.advance(10);
+        const fast = env.fire("mousemove", { clientX: 640, clientY: 360, movementX: -250, movementY: 180 });
+        assert.strictEqual(fast.ev.movementX, -250);
+        assert.strictEqual(fast.ev.movementY, 180);
+
+        // Unlocked large move is NOT zeroed
+        env.doc.pointerLockElement = null;
+        env.advance(10);
+        const unlocked = env.fire("mousemove", { clientX: 640, clientY: 360, movementX: 500, movementY: 0 });
+        assert.strictEqual(unlocked.ev.movementX, 500);
+    }
+
+    // 5. Background physical hover suppression still blocks stray cursor moves
+    {
+        const env = makeSandbox(() => Promise.resolve());
+        env.win.__azpShellSetForeground(false);
+        const res = env.fire("mousemove", { clientX: 100, clientY: 200, movementX: 5, movementY: 5 });
+        assert.strictEqual(res.stopped, true);
+        assert.strictEqual(res.prevented, true);
+    }
+
+    console.log("CLOUD_POLICY_JS_TESTS_PASSED");
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    proc = subprocess.run([node, "-e", harness, policy_path], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"cloud_policy.js tests failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert "CLOUD_POLICY_JS_TESTS_PASSED" in proc.stdout, proc.stdout
+
+
 def run_tests() -> None:
     _test_url_presets()
     _test_backend_aliases()
@@ -423,6 +691,7 @@ def run_tests() -> None:
     _test_active_backend_dispatch_and_capture()
     _test_close_lifecycle()
     _test_cli_parsing()
+    _test_cloud_policy_js()
     print("ALL_CLOUD_TESTS_PASSED")
 
 

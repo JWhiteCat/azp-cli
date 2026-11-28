@@ -44,3 +44,8 @@ CloudShell\dist\azp-cloud.exe `
 - Default URL: `https://azurpromilia.manjuu.com/cloudgame`
 - Default user data dir (persists cookies/login): `<cwd>/cache/cloud-shell/WebView2`
 - Default log file: `<cwd>/cache/cloud-shell/cloud-shell.log`
+
+## Embedded `cloud_policy.js` Notes
+
+- Forces `{ unadjustedMovement: true }` on physical `Element.prototype.requestPointerLock` calls (with `NotSupportedError`/`TypeError` fallback) so WebView2 uses Windows Raw Input (`WM_INPUT`) rather than `SetCursorPos` center-warping, preventing camera spin/jump on high-DPI (>100%) displays when looking upward.
+- Separates physical user input (`mousedown`/`pointerdown`/foreground `keydown`) from automated `InputBridge` CDP events, scopes expected mouse entries to a single dispatch timestamp, and drops impossible >300px single-frame locked-pointer spikes before the cloud SDK clamps them.
