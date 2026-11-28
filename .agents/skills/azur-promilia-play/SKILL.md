@@ -123,7 +123,7 @@ python azp.py pois                    # minimap player heading (PCA narrow-tip) 
 Whenever encountering a new repeatable UI flow, puzzle, or minigame:
 1. Capture a 1920×1080 reference frame with `--grid --grid-step 160` to measure exact client coordinates and color signatures.
 2. For latency-sensitive minigames, use `FastROIGrabber` (Win32 GDI `BitBlt`, ~4ms/frame) from `azp/minigames.py` instead of `PIL.ImageGrab` (~110ms on multi-monitor setups).
-3. To train/upgrade the optional zero-PyTorch ONNX YOLO 3D detector (`models/azp_yolo.onnx`), run `python azp.py yolo-init-dataset` (automatically masks bottom-left UID) → `python azp.py yolo-prelabel` → train/export `.onnx` → benchmark via `python azp.py yolo-bench`.
+3. To train/upgrade the optional zero-PyTorch ONNX YOLO 3D detector (`models/azp_yolo.onnx`), run `python azp.py yolo-init-dataset` (automatically masks bottom-left UID) → `python azp.py yolo-prelabel` → refine labels → run `.venv-train\Scripts\python.exe scripts/train_yolo.py --epochs 50 --verify-azp-bench` (exports `models/azp_yolo.onnx`, writes `models/azp_yolo_metrics.json`, renders val overlays to `yolo_dataset/_qc/preds/`, and benchmarks via `python azp.py yolo-bench`).
 4. Add the reusable function under `azp/` and expose a clean subcommand in `azp.py`.
 5. **Mask UID before committing ANY screenshot**:
    - Never commit raw screenshots with visible bottom-left UID. Always run:

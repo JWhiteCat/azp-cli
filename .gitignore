@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.venv-train/
 venv/
 .pytest_cache/
 .mypy_cache/
@@ -21,8 +22,11 @@ snaps/*
 # Runtime navigation costmap cache & YOLO training artifacts
 nav_cache/
 yolo_dataset/
+runs/
+*.pt
 models/*.onnx
 models/*.pt
+models/pretrained/
 
 # CloudShell build outputs, WebView2 profile cache & runtime logs
 CloudShell/build/

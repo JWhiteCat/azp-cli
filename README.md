@@ -16,6 +16,7 @@
 - [azp/navmesh.py](azp/navmesh.py)：纯视觉 **2.5D 大地图代价网格 + EDT 净空走廊权重 + 8 邻域 A\* 寻路 + 净空约束拉直/过弯收敛 + 静态多边形禁行区（No-Go）+ 在线障碍记忆与反死锁 `push_through` 自愈 + 3D 传送/跳跃有向边 + 小地图地形定位 + 轨迹对比导出**（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
 - [azp/ocr_tpl.py](azp/ocr_tpl.py)：**模板匹配（OpenCV `TM_CCOEFF_NORMED` + `templates/` 图标库）+ RapidOCR（ONNX）** 语义感知与异常自动恢复（`ocr` / `read-f` / `hud-markers` / `map-pois` / `check-anomaly` / `recover`，覆盖大地图 POI 提取、3D 悬浮距离标解析、`[F]` 文本分类含未建 `facility` vs 已建 `built_facility` 如 `元素祭坛`/`采集小屋`/`伐木场`/`星辉矿场`、死亡复苏 / 教学弹窗 / 维修材料 `0/10` 校验）
 - [azp/detector.py](azp/detector.py)：**可选轻量 ONNX YOLO（YOLOv8/YOLO11）3D 目标检测插件 + 混合 CV 降级 + 数据集冷启动/预标注管线**（`yolo-detect` / `yolo-bench` / `yolo-init-dataset` / `yolo-prelabel`，零 PyTorch 运行时，未放权重时自动降级模板 + 抗蓝水晶山/发光种子 CV）
+- [scripts/train_yolo.py](scripts/train_yolo.py)：独立 Python 3.12 训练环境（`.venv-train`）下的 YOLO11n 10 类训练、验证、ONNX 导出（`models/azp_yolo.onnx` + `models/azp_yolo_metrics.json`）及验证集预测可视化（`yolo_dataset/_qc/preds/`）流水线脚本
 - [azp/actions.py](azp/actions.py)：可中断跑图收集、骑乘（`mount`）、360° 侦察（`scan360`）、奇波轮盘解谜（`kibo-puzzle`）、世界地图切换（`world-map`）、地图传送+边缘自动居中+等待加载（`teleport`）、退出家园（`exit-home`）、星结捕获（`capture`）、自动战斗切人（`combat`）、自动大世界巡逻（`explore`）及日常/游记/山谷秘藏/星临旅记/星临图志领奖（`claim-daily` / `claim-valley` / `claim-events` / `claim-codex` / `build-facility`）
 - [azp/minigames.py](azp/minigames.py)：100Hz/25Hz `BitBlt` 实时视觉小游戏求解器（`solve-zuzanka` 11/12 三星通关、`solve-race` 坐骑挑战支持 ONNX YOLO 或抗水晶山白核 CV、`solve-cabbage` 变身菜鸡发光种子追踪）
 - [azp/bg_play.py](azp/bg_play.py)：PC 端 `PrintWindow` + `ViGEmBus` 虚拟手柄后台探测模块（`bg-test` / `bg-explore`）
@@ -98,8 +99,10 @@ python azp.py read-f                                        # OCR 读取当前 [
 python azp.py check-anomaly                                 # 检测死亡复苏/教学弹窗/修复材料不足/建造卡片/冻结气泡
 python azp.py recover --auto-confirm                        # 一键自动恢复异常界面回到大世界 HUD
 python azp.py yolo-detect                                   # 运行 ONNX YOLO（models/azp_yolo.onnx）或混合 CV/模板降级检测
+python azp.py yolo-bench --model models/azp_yolo.onnx       # 压测零 PyTorch ONNXRuntime 推理耗时与 FPS
 python azp.py yolo-init-dataset --max-images 120            # 从 snaps/ 自动采样并打码 UID 生成 Ultralytics 训练集框架
 python azp.py yolo-prelabel                                 # 使用模板+CV 自动生成初始 YOLO .txt 标注
+.venv-train\Scripts\python.exe scripts/train_yolo.py --epochs 50 --verify-azp-bench  # 在隔离 Py3.12 环境中训练 YOLO11n 并导出 models/azp_yolo.onnx
 
 # 6. 空闲协作、一键领奖与提交前工具
 python azp.py coop-explore --idle-sec 15 --steps 20         # PC 端空闲协作探索（物理动键鼠 ~30ms 立即让权）

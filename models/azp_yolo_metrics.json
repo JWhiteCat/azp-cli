@@ -1,0 +1,193 @@
+{
+  "model_base": "D:\\GameScripts\\LSXY\\models\\pretrained\\yolo11n.pt",
+  "best_pt": "D:\\GameScripts\\LSXY\\runs\\detect\\azp_yolo11n\\weights\\best.pt",
+  "onnx_path": "D:\\GameScripts\\LSXY\\models\\azp_yolo.onnx",
+  "onnx_size_bytes": 10672321,
+  "onnx_size_mb": 10.178,
+  "opset": 17,
+  "imgsz": 640,
+  "epochs_configured": 50,
+  "epochs_completed": 50,
+  "batch": 16,
+  "patience": 18,
+  "device": "cpu",
+  "train_time_sec": 1365.38,
+  "dataset": {
+    "data_yaml": "D:\\GameScripts\\LSXY\\yolo_dataset\\data.yaml",
+    "train_images": 174,
+    "train_negative_images": 73,
+    "val_images": 30,
+    "val_negative_images": 13,
+    "classes": [
+      "chest",
+      "chest_locked",
+      "star_melody",
+      "wumi",
+      "ore_stone",
+      "kibo_egg",
+      "puzzle_prop",
+      "race_ring",
+      "cabbage_seed",
+      "enemy_wild"
+    ]
+  },
+  "metrics": {
+    "mAP50": 0.6002,
+    "mAP50_95": 0.36074,
+    "precision": 0.81189,
+    "recall": 0.45833,
+    "fitness": 0.36074
+  },
+  "per_class": {
+    "chest": {
+      "cls_id": 0,
+      "train_gt_boxes": 46,
+      "val_gt_boxes": 8,
+      "ap50": 0.7401,
+      "ap50_95": 0.36052,
+      "precision": 0.83094,
+      "recall": 0.625
+    },
+    "chest_locked": {
+      "cls_id": 1,
+      "train_gt_boxes": 5,
+      "val_gt_boxes": 1,
+      "ap50": 1.0,
+      "ap50_95": 0.7,
+      "precision": 0.53842,
+      "recall": 1.0
+    },
+    "star_melody": {
+      "cls_id": 2,
+      "train_gt_boxes": 6,
+      "val_gt_boxes": 3,
+      "ap50": 1.0,
+      "ap50_95": 0.54455,
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "wumi": {
+      "cls_id": 3,
+      "train_gt_boxes": 17,
+      "val_gt_boxes": 2,
+      "ap50": 0.57567,
+      "ap50_95": 0.1727,
+      "precision": 0.83236,
+      "recall": 0.5
+    },
+    "ore_stone": {
+      "cls_id": 4,
+      "train_gt_boxes": 2,
+      "val_gt_boxes": 0,
+      "ap50": null,
+      "ap50_95": null,
+      "precision": null,
+      "recall": null
+    },
+    "kibo_egg": {
+      "cls_id": 5,
+      "train_gt_boxes": 18,
+      "val_gt_boxes": 4,
+      "ap50": 1.0,
+      "ap50_95": 0.63243,
+      "precision": 0.87542,
+      "recall": 1.0
+    },
+    "puzzle_prop": {
+      "cls_id": 6,
+      "train_gt_boxes": 30,
+      "val_gt_boxes": 2,
+      "ap50": 0.58111,
+      "ap50_95": 0.55826,
+      "precision": 0.62218,
+      "recall": 0.5
+    },
+    "race_ring": {
+      "cls_id": 7,
+      "train_gt_boxes": 4,
+      "val_gt_boxes": 1,
+      "ap50": 0.0,
+      "ap50_95": 0.0,
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "cabbage_seed": {
+      "cls_id": 8,
+      "train_gt_boxes": 17,
+      "val_gt_boxes": 6,
+      "ap50": 0.0,
+      "ap50_95": 0.0,
+      "precision": 1.0,
+      "recall": 0.0
+    },
+    "enemy_wild": {
+      "cls_id": 9,
+      "train_gt_boxes": 46,
+      "val_gt_boxes": 4,
+      "ap50": 0.50495,
+      "ap50_95": 0.27822,
+      "precision": 0.60767,
+      "recall": 0.5
+    }
+  },
+  "onnx_check": {
+    "ok": true,
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "input_name": "images",
+    "input_shape": [
+      1,
+      3,
+      640,
+      640
+    ],
+    "output_name": "output0",
+    "output_shape": [
+      1,
+      14,
+      8400
+    ],
+    "class_names": [
+      "chest",
+      "chest_locked",
+      "star_melody",
+      "wumi",
+      "ore_stone",
+      "kibo_egg",
+      "puzzle_prop",
+      "race_ring",
+      "cabbage_seed",
+      "enemy_wild"
+    ],
+    "dummy_infer_ms": 34.67,
+    "dummy_dets": 0
+  },
+  "val_preds_qc": {
+    "dir": "D:\\GameScripts\\LSXY\\yolo_dataset\\_qc\\preds",
+    "conf_thres": 0.25,
+    "val_images": 30,
+    "total_gt_boxes": 31,
+    "total_pred_boxes": 16,
+    "negative_val_images": 13,
+    "negative_fp_images": 0,
+    "negative_fp_boxes": 0
+  },
+  "azp_bench": {
+    "ok": true,
+    "model": "D:\\GameScripts\\LSXY\\models\\azp_yolo.onnx",
+    "providers": [
+      "CPUExecutionProvider"
+    ],
+    "input_hw": [
+      640,
+      640
+    ],
+    "runs": 10,
+    "avg_ms": 25.0,
+    "min_ms": 21.89,
+    "max_ms": 30.07,
+    "est_fps": 40.0,
+    "last_count": 2
+  }
+}
