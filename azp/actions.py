@@ -325,19 +325,27 @@ def home_harvest(return_to_world: bool = True, timeout: float = 25.0) -> Dict[st
 
 
 def claim_valley_treasure(lv_clicks: int = 2) -> Dict[str, object]:
-    """Open M -> 探索度 (1850, 815) -> 山谷秘藏 (1200, 795) -> claim unlocked milestone rewards."""
+    """Open M -> 探索度 (1850, 815) -> 山谷秘藏 (1200, 801) -> claim unlocked milestone rewards.
+
+    Clicks the left-hand level badge column (x=1390) across all 4 visible rows (y=415, 585, 760, 935)
+    so scrolled higher levels (e.g., Lv.5+) are claimed without accidentally opening reward item tooltips (x>=1520).
+    """
     gw = ensure_focus()
     ctl.tap("m", hold=0.06, after=1.0)
     ctl.mouse_click_client(1850, 815, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(1200, 795, gw=gw)
-    time.sleep(0.8)
-    for _ in range(lv_clicks):
-        ctl.mouse_click_client(1380, 415, gw=gw)
-        time.sleep(0.75)
-        ctl.mouse_click_client(960, 920, gw=gw)
-        time.sleep(0.45)
-    for _ in range(3):
+    time.sleep(0.9)
+    ctl.mouse_click_client(1200, 801, gw=gw)
+    time.sleep(0.9)
+    row_ys = (415, 585, 760, 935)
+    for _ in range(max(1, lv_clicks)):
+        for ry in row_ys:
+            ctl.mouse_click_client(1390, ry, gw=gw)
+            time.sleep(0.65)
+            ctl.mouse_click_client(960, 950, gw=gw)
+            time.sleep(0.4)
+    ctl.mouse_click_client(1865, 55, gw=gw)
+    time.sleep(0.55)
+    for _ in range(2):
         ctl.tap("esc", hold=0.06, after=0.55)
     return {"ok": True, "panel": "valley_treasure", "clicks": lv_clicks}
 

@@ -310,6 +310,43 @@ def run_tests() -> None:
     sonar_dets = detector.detect_cabbage_seeds_cv(syn_sonar)
     assert len(sonar_dets) >= 1 and abs(sonar_dets[0].cx - 1400.0) < 12.0 and sonar_dets[0].score >= 0.90, sonar_dets
 
+    # CloudShell 720p night-sky-proof test: reject night sky stars & blue quest flower (R>=82 / B<=180),
+    # while still catching H.264-softened R-sonar badges (core ~190..210)
+    syn_night = np.full((1080, 1920, 3), (38, 62, 118), dtype=np.uint8)
+    syn_night[240:270, 520:550] = (92, 140, 205)   # blue quest flower / sky patch (R>78) -> reject
+    syn_night[250:260, 530:540] = (235, 240, 248)  # bright star core inside sky -> reject
+    syn_night[520:548, 1280:1308] = (28, 155, 232)  # real 720p electric-blue R-sonar badge
+    syn_night[529:539, 1289:1299] = (195, 208, 218)  # 720p H.264-softened white star core
+    night_dets = detector.detect_cabbage_seeds_cv(syn_night)
+    assert len(night_dets) == 1 and abs(night_dets[0].cx - 1294.0) < 12.0, night_dets
+
+    # 12. CloudShell 1280x720 low-res minimap POI + yellow-arrow chroma-shift recovery + photo_spot + boss HP bar
+    syn_cloud = np.full((720, 1280, 3), (48, 88, 52), dtype=np.uint8)
+    # Place H.264-softened white POI (RGB ~208, < 228 PC threshold) at minimap (+36, -24) in 1920x1080 -> scaled to 720p
+    px_c = int(round((143 + 36) * 1280 / 1920))
+    py_c = int(round((121 - 24) * 720 / 1080))
+    syn_cloud[py_c - 4 : py_c + 4, px_c - 4 : px_c + 4] = (208, 210, 212)
+    # Place H.264 chroma-shifted golden player arrow pointing East (tip toward +x) at minimap center (143, 121)
+    cx_c = int(round(143 * 1280 / 1920))
+    cy_c = int(round(121 * 720 / 1080))
+    syn_cloud[cy_c - 3 : cy_c + 4, cx_c - 4 : cx_c + 2] = (218, 198, 158)  # base (B=158 > 140 PC cap)
+    syn_cloud[cy_c - 1 : cy_c + 2, cx_c + 2 : cx_c + 7] = (224, 204, 162)  # pointed east tip
+    cloud_img = Image.fromarray(syn_cloud)
+    c_pois = nav.detect_minimap_pois(cloud_img)
+    assert len(c_pois) >= 1 and 35.0 <= c_pois[0]["bearing_deg"] <= 75.0, c_pois
+    c_head = nav.estimate_player_heading(cloud_img)
+    assert c_head is not None and (60.0 <= c_head <= 120.0), c_head
+
+    # Photo spot interaction classification
+    assert ocr_tpl._classify_interact_text("寻觅潜影") == "photo_spot"
+    assert ocr_tpl._classify_interact_text("拍照") == "photo_spot"
+
+    # Top-center World Boss HP bar (y=92..98) triggers in_combat=True
+    boss_arr = np.asarray(_load("lake_puz2.png").convert("RGB"), dtype=np.uint8).copy()
+    boss_arr[92:98, 720:1180] = (232, 42, 42)
+    boss_hud = vision.check_hud_state(Image.fromarray(boss_arr))
+    assert boss_hud["in_combat"] is True and boss_hud["enemy_bar_rows"] >= 5, boss_hud
+
     # Test HybridDetector fallback + dataset scaffold + prelabel round-trip in temp dir
     hd = detector.HybridDetector(model_path=None)
     assert hd.backend_name == "hybrid_cv_template"

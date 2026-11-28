@@ -176,8 +176,9 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     # 3. Loading check
     loading = is_loading_screen(img)
 
-    # 4. Enemy red HP bars: strict horizontal bright-red thin bar detector in central viewport
-    mid = arr[150:740, 260:1540].astype(np.int16)
+    # 4. Enemy red HP bars: strict horizontal bright-red thin bar detector in central/top-boss viewport
+    # Starts at y=80 (not 150) so top-center World Boss HP bars (y~88..108, e.g. 钻山蜥) are detected too.
+    mid = arr[80:740, 260:1540].astype(np.int16)
     red_mask = (mid[:, :, 0] > 205) & (mid[:, :, 1] < 72) & (mid[:, :, 2] < 72) & ((mid[:, :, 0] - mid[:, :, 1]) > 140)
     # Check contiguous horizontal red runs of length >= 36px on each row (excludes scattered red flowers/banners)
     bar_rows = 0

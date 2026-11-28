@@ -417,7 +417,7 @@ def cmd_pois(args: argparse.Namespace) -> None:
     print(
         json.dumps(
             {
-                "backend": "mumu" if _is_mumu(args) else "pc",
+                "backend": "mumu" if _is_mumu(args) else ("cloud" if _is_cloud(args) else "pc"),
                 "heading_deg": nav.estimate_player_heading(img),
                 "hud": vision.check_hud_state(img),
                 "pois": nav.detect_minimap_pois(img),

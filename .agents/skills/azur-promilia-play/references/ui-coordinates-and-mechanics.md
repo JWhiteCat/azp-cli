@@ -15,7 +15,7 @@ All coordinates below are in **game client pixels (`1920×1080`)**, converted to
 - **Bottom-Left UID Mask Box (`mask-uid`)**: Normalized `(80/1440, 778/810, 272/1440, 1.0)` filled with opaque `(18, 22, 26)` (covers `(83, 781, 266, 810)` on 1440×810 and `(107, 1037, 363, 1080)` on 1920×1080).
 - **`[F]` Interact Pill**: Active white/light-gray option bar at `x=1145..1420, y=548..590` (bright low-saturation pixel ratio `> 0.35`).
 - **Kibo Puzzle `Q` Glow & `[Q]` Hint Badge**: `x=1600..1696, y=942..1038` (bright gold/green aura ratio `> 0.165`, or `> 0.14` together with white `[Q]` badge in `点击 [Q] 使用奇波技能进行解谜` at `x=860..888, y=798..824` `> 0.30`), gated on `in_world_hud == True`.
-- **Enemy Combat Red HP Bars**: `x=260..1540, y=150..740`, contiguous horizontal red runs `>= 36px` (`R>205, G<72, B<72, R-G>140`), vertical span `3..32` rows (filters out red village banners and archery targets).
+- **Enemy Combat Red HP Bars**: `x=260..1540, y=80..740` (starts at `y=80` to cover top-center World Boss HP bars like `Lv.50 钻山蜥` at `y~88..108` as well as mob bars), contiguous horizontal red runs `>= 36px` (`R>205, G<72, B<72, R-G>140`), vertical span `3..32` rows (filters out red village banners and archery targets).
 - **Minimap Geometry**: Center `(143, 121)`, radius `86px`, North-Up fixed orientation.
   - **Stuck detection**: Compare minimap ROI `(65, 45, 220, 198)` frame diff (`< 3.2` = stuck). Much cleaner than 3D viewport diff, which gets noisy from mount idle bob and grass sway.
   - **Completed Challenge Filter**: Completed minimap icons carry a small green checkmark immediately bottom-right of the white icon cluster.
@@ -44,8 +44,9 @@ Holding `Q` for `0.85s` and releasing opens a 3×3 diamond grid (`点击直接�
   - World overview zones: `夏露露村 (800, 680)`, `新芽山谷 (910, 440)`
   - Region `采集物` button: `(1850, 750)` (and `(1850, 680)` when zoomed/alt layout) → `建材 (365, 765)` → `尘石 (980, 760)` (inspect bag count or track wild nodes)
   - Region `可领取 / 探索度` button: `(1850, 815)`
-  - `山谷秘藏` gift box icon (inside Exploration panel): `(1203, 738)` (or `(1200, 795)` depending on panel scroll)
-  - `山谷秘藏` Lv.1 claim bar (click left side, not item icon): `(1380, 415)`
+  - `山谷秘藏` gift box icon (inside Exploration panel): **`(1200, 801)`** (avoid `(1203, 738)` which misses above the icon and closes the panel).
+  - `山谷秘藏` claim bars: click left-side level badge column **`x=1390`** across all 4 visible rows **`y = 415, 585, 760, 935`** (implemented in `claim-valley`; avoid clicking `x >= 1520` which opens reward item tooltips like `星临弦响` instead of claiming).
+  - **2-Item Map Popup Guard**: When a custom pin (`标记点`) sits close to a Star Vein, clicking the Star Vein opens a 2-option selector popup at `(1285, 567)` before the right `传送` drawer appears.
   - Waypoint `传送` / Facility `追踪` button (bottom-right of opened drawer): `(1665, 975)` / `(1670, 1000)` — clicking `追踪` on any locked Booster Facility pins a live 3D HUD icon with distance (`m`) and elevation arrow (`^`/`v`) for deterministic `fly-bearing` approach.
 - **Global Reward Popup Dismiss**: Click lower blank area `(960, 920)`.
 - **`F1` Events (`活动`)**:
@@ -79,7 +80,18 @@ Holding `Q` for `0.85s` and releasing opens a 3×3 diamond grid (`点击直接�
   - `Shift` fires a speed-dash impulse (~3s cooldown); default-zoom horizontal flight cruise is `~30 map px/s` (`--no-boost`) / `~45 map px/s` (with `Shift` dash).
 - **Mount (`T`) & Mount Wheel (`hold T`)**: Fast ground travel + high jump (`Space`) for floating Star Melodies; auto-dismounts in deep water. Mount-up animation locks camera yaw for ~`0.9s` (`toggle_mount()` waits `0.95s`).
   - Mount wheel slots (`hold T`): Slot 1 Bird (`速 350`, hovers/glides; climbs freely once region flying unlocks) at **`(960, 290)`**, Slot 2 Wolf (`速 800`, fast ground sprint) at **`(1140, 345)`**, Snack Bag (`零食袋`) at **`(560, 720)`** → `一键添加 (1780, 975)`.
-- **Minigame: 变身菜鸡 (`solve-cabbage`)**: Advance `呱呱` intro dialog via `dialog` (do **not** click Skip, which cancels). Player transforms into a hovering helicopter Cabbage Chicken (`Space` ascend, `Ctrl` descend, `R` sonar ping reveals ~30×30px electric-blue circular target badges with white 4-point star cores for ~2s; `C` retries; 6/10/18 seeds unlock Bronze/Silver/Gold chests).
+- **Minigame: 变身菜鸡 (`solve-cabbage`)**: Advance `呱呱` intro dialog via `dialog` (do **not** click Skip, which cancels; choose `我就不能辜负菜鸡的期待了。` at `(1540, 588)` or decline `抱歉，我还有点事...` at `(1540, 638)`). Player transforms into a hovering helicopter Cabbage Chicken (`Space` ascend, `Ctrl` descend, `R` sonar ping reveals electric-blue circular target badges with white 4-point star cores for ~2s; `C` retries; 6/10/18 seeds unlock Bronze/Silver/Gold chests). `detect_cabbage_seeds_cv()` uses strict night-sky-proof & 720p-CloudShell-proof thresholds (`B>185, G>110, R<78, B-R>110` + white core `R>180, G>195, B>205 >= 10px`, ~27ms/frame, 0 false positives on night sky or blue quest flowers).
+- **Exploration Challenge: `寻觅潜影` Photo Spot (`read-f` category `photo_spot`)**:
+  - Interact `[F] 寻觅潜影` to enter camera view.
+  - Angle switch `< 视角01 / 视角02 >`: `(855, 980)` / `(1065, 980)`.
+  - Camera pan: `drag` directly on viewport (camera pans in same direction as drag).
+  - Right-hand zoom arc: `1x` anchor at `(1645, 535)`; drag **down** (`1645 535 → 1750 780`) zooms **in (`3x 77mm`)**; drag **up** zooms **out (`0.5x`)**.
+  - Lock-on cue: Top pill transitions from `○ 找找乌咪藏在哪?` to cyan checkmark **`✓ 发现乌咪了!`** + center cyan lock-on ring.
+  - Capture & exit: Click shutter `(1785, 535)` → photo preview `保存 (1482, 978)` → press `Esc` **once** (check `in_world_hud` before a 2nd `Esc` so you do not open the Esc pause menu) → spawns `+20 EXP` reward.
+- **CloudShell `1280×720` H.264 Vision & Yaw Calibration (`--backend cloud`)**:
+  - With `unadjustedMovement` raw input pointer lock enabled in `CloudShell`, camera yaw sensitivity matches PC (`~6.0 px/deg` ground & flight; `approach_poi()` adds `0.34s W` + `0.20s` stream settle on CloudShell pass 1+ and tightens the 180°-flip guard to `95°`).
+  - 720p H.264 stream softens minimap white POIs to `~195–225` (auto-relaxed to `192` + `sat < 42` when `width <= 1360`), shifts the minimap golden arrow core to `B ~ 168` (`gold_cloud` fallback `R>175, G>145, B<178, R-B>40`), and benefits from a tight `[F]` pill OCR crop `(1175, 540, 1460, 594)` fallback in `read_interact_prompt()`.
+  - Cannot summon flying mount `T` while swimming in deep water — step onto dry shore or teleport to a Star Vein first.
 - **Hazard Regions & Story Barriers**:
   - Fogged **`迹影崖谷` (`0%`)** inflicts continuous `-389 HP/s` corruption-mist DoT until Star-Sense Lv.20+ story unlock (`fly-bearing` auto-aborts on `hazard_vignette` or >16% non-combat HP drop); `CHALLENGE FAILED / 复苏` revive button sits at `(960, 800)` (handled automatically by `azp.py recover`).
   - **`常青之庭`** (`雾叶密林`) is surrounded by a prismatic story barrier dome before Star-Sense Lv.20 (`露米: 呜哇...那边看起来很不妙，我们还是...不要过去吧...` automatically turns the character 180° and walks her back). To reach **`屹湖湾地`** and its Booster Facility (`元素祭坛`), route **East via `河间廊桥` (`20° → 285°`)** around the dome.
@@ -101,6 +113,7 @@ Empirically verified on Windows 11 with elevated `AzurPromilia.exe` (`UnityWndCl
 | `PostMessage` `WM_KEYDOWN` | — | ❌ Ignored (`diff=0.01`) | Blocked by Unity Raw Input / `GameInputRawInputProxy.exe`. |
 | `ViGEmBus` Virtual Xbox 360 (`gamepad.py`) | ✅ Switches to Xbox UI | ❌ Ignored (`mm_diff=0.25`) | Game mutes XInput when unfocused. |
 | Idle-Aware Cooperative (`coop-explore`) | ✅ Yields in ~30ms via `PhysicalInputMonitor` | ✅ Waits until physically idle | Uses read-only `WH_KEYBOARD_LL`/`WH_MOUSE_LL` (`INJECTED` flag filter) to distinguish physical user input from our own `SendInput`. |
+| AZP CloudShell (`--backend cloud`, `azp/cloud.py`) | ✅ Works (~20–35ms `PrintWindow` + CDP) | ✅ Works (zero focus hijack, no Admin!) | Native C++20 WebView2 container (`1280×720`, `unadjustedMovement` raw input matching PC `~6.0 px/deg` yaw). Live-verified for full exploration, `hunt-pois`, `fly-bearing`, `寻觅潜影`, `solve-cabbage`, and reward claiming while desktop stays completely untouched. |
 | MuMu IPC (`external_renderer_ipc.dll`, `azp/mumu.py`) | ✅ Works (~14ms cap + multi-touch) | ✅ Works (zero focus hijack!) | Tested on MuMu 6.8.8.0 (`>= 6.3.2.0`), Android 15 (`com.manjuu.promilia`, `display_id` bound per package). Note: entering world on Android emulator may trigger ACE emulator safety warning (`ACE安全风险提示`). |
 
 ## 7. MuMu Android 1920×1080 Mobile Layout Reference (`azp/mumu.py`)

@@ -1,6 +1,15 @@
 # AZP CLI Command Reference (`azp.py`)
 
-Run all live-window or MuMu IPC commands inside `windows-mcp` `PowerShell` from the AZP project root (pass `timeout: 120` for multi-step loops). Global backend options: `--backend pc|mumu`, `--mumu-path <dir>`, `--mumu-index <n>`, `--mumu-addr <addr>`, `--mumu-pkg <pkg>` (or env `AZP_BACKEND`, `AZP_MUMU_PATH`, `AZP_MUMU_INDEX`, `AZP_MUMU_ADDR`, `AZP_MUMU_PKG`).
+Run all live-window, CloudShell, or MuMu IPC commands inside `windows-mcp` `PowerShell` from the AZP project root (pass `timeout: 115` for multi-step loops). Global backend options: `--backend pc|mumu|cloud`, `--cloud-url <preset|url>`, `--cloud-width 1280`, `--cloud-height 720`, `--mumu-path <dir>`, `--mumu-index <n>`, `--mumu-addr <addr>`, `--mumu-pkg <pkg>` (or env `AZP_BACKEND`, `AZP_CLOUD_*`, `AZP_MUMU_*`).
+
+## AZP CloudShell Backend (`--backend cloud`, Pure Background Zero-Focus-Hijack)
+| Command | Module | Purpose |
+| --- | --- | --- |
+| `python azp.py cloud build` | `cloud`, `CloudShell` | Build native C++20 WebView2 container → `CloudShell/dist/azp-cloud.exe` |
+| `python azp.py cloud launch [--url manjuu\|manjuu-alt\|163\|<url>] [--width 1280] [--height 720]` | `cloud` | Launch official 《云·蓝色星原》 WebView2 container with persistent `cache/cloud-shell/WebView2` login state |
+| `python azp.py cloud status` | `cloud`, `vision` | Inspect CloudShell HWND, `PrintWindow` latency (~20–35ms), HUD, Home Ranch, minimap, and `red_dots` |
+| `python azp.py cloud close` | `cloud` | Gracefully close CloudShell window while preserving login cookies |
+| `python azp.py --backend cloud <status\|snap\|click\|drag\|key\|run\|turn\|pois\|goto-bearing\|fly-bearing\|land\|hunt-pois\|solve-cabbage\|solve-zuzanka\|claim-*\|...>` | `cloud` | Route any AZP subcommand purely in background via `PrintWindow` + `PostMessageW -> WebView2 CDP` (`1920×1080` logical coords auto-scaled to `1280×720`) |
 
 ## MuMu Emulator Backend (Zero-Focus-Hijack 截图增强 & 触控增强)
 | Command | Module | Purpose |
@@ -47,10 +56,10 @@ Run all live-window or MuMu IPC commands inside `windows-mcp` `PowerShell` from 
 | `python azp.py land [--max-sec 6.5] [--hover]` | `nav` | Safe zero-fall-damage landing: pulses `Ctrl` until lower/central viewport stops shifting for 2 consecutive checks, then dismounts with `T` (unless `--hover`) |
 | `python azp.py hunt-pois [--steps 12] [--max-dist 72] [--no-fly] [--idle-sec 0] [--snap-dir <dir>]` | `nav`, `ocr_tpl`, `coop` | Autonomous closed-loop POI hunter: approaches nearest uncompleted minimap POI, escalates to 3D flight over cliffs (`dist_px >= 28`), auto-solves puzzles (`Q`/wheel), builds locked facilities (skipping `built_facility`), clears combat, aborts on `hazard_vignette`, and yields on physical user input when `--idle-sec > 0` |
 | `python azp.py nav-bake --map <png> --name <id> [--cell 6] [--preview <png>]` | `navmesh` | Bake 1920×1080 world map into cached 2.5D costmap (roads/grass/slope/ruins/water/boss/fog) |
-| `python azp.py nav-plan --name <id> --start X Y --goal X Y [--mode ground\|fly] [--preview <png>]` | `navmesh` | Plan smoothed 8-connected A* path using 2.5D costmap + online obstacle memory (with micro-leg merging) |
-| `python azp.py nav-obstacle <add\|portal\|list\|clear> --name <id> [--xy X Y]` | `navmesh` | Inspect or mutate persisted online obstacle stamps and 3D portal edges (`jump`/`mushroom`/`fly`) |
+| `python azp.py nav-plan --name <id> --start X Y --goal X Y [--mode ground\|fly] [--clearance-weight 1.0] [--show-clearance] [--preview <png>]` | `navmesh` | Plan smoothed 8-connected A* path using 2.5D costmap + EDT clearance corridor weighting + online obstacle memory |
+| `python azp.py nav-obstacle <add\|portal\|nogo-add\|nogo-del\|reset-push-through\|list\|clear> --name <id> [--xy X Y] [--poly ...]` | `navmesh` | Manage persisted online obstacles, static polygon No-Go zones, anti-deadlock `push_through` flags, and 3D portal edges |
 | `python azp.py nav-localize --name <id> [--frame <png>] [--hint X Y]` | `navmesh` | Localize player `(x, y)` on baked world map from minimap terrain correlation (masks UI & fog) |
-| `python azp.py nav-goto --name <id> --goal X Y [--start X Y] [--mode ground\|fly] [--mount]` | `navmesh` | Closed-loop A* navigation that auto-records stuck snags and replans around them (`--mount` uses ~1.75× Wolf speed) |
+| `python azp.py nav-goto --name <id> --goal X Y [--start X Y] [--mode ground\|fly] [--mount] [--trace-out <png>]` | `navmesh` | Closed-loop A* navigation with online snag recording, `push_through` self-healing, and planned-vs-actual PNG+JSON trajectory export |
 | `python azp.py world-map <charlulu\|sprout_valley> [--map-open]` | `actions` | Open `世界地图 (1810, 950)` and enter target region map |
 | `python azp.py teleport <x> <y> [--map-open] [--timeout 18]` | `actions` | Click map waypoint → click `传送` → poll until open-world HUD returns |
 | `python azp.py kibo-puzzle <element> [--wait 2.8]` | `actions` | Hold `Q` wheel and cast specific element (`fire/earth/grass/ice/water/thunder/light`) |
@@ -59,13 +68,13 @@ Run all live-window or MuMu IPC commands inside `windows-mcp` `PowerShell` from 
 | `python azp.py combat [--sec 6.0] [--no-switch] [--no-early-exit]` | `actions` | Active combat combo (`Z` + LMB + `E/Q/R` + `Shift` + `1/2/3` swap + post-loot) |
 | `python azp.py solve-zuzanka [--max-drops 12] [--lead 0.23]` | `minigames` | 100Hz `BitBlt` real-time CV solver for `搭建祖赞卡之梯` |
 | `python azp.py solve-race [--max-sec 65] [--gain 0.28] [--restart] [--model <onnx>]` | `minigames`, `detector` | 25Hz `BitBlt` steering solver for `坐骑挑战` (ONNX YOLO or upgraded anti-crystal CV) |
-| `python azp.py solve-cabbage [--max-sec 45] [--gain 0.25] [--model <onnx>]` | `minigames`, `detector` | 25Hz `BitBlt` glowing-seed chaser for `变身菜鸡` (ONNX YOLO or lime-glow CV) |
+| `python azp.py solve-cabbage [--max-sec 50] [--gain 0.22] [--model <onnx>]` | `minigames`, `detector` | Fast (~27ms/frame) night-sky-proof & 720p-CloudShell-proof `R`-sonar blue-badge + lime-seed chaser for `变身菜鸡` (fast CV default; `--model` opt-in for ONNX YOLO) |
 
 ## Template Matching, RapidOCR & ONNX YOLO Perception
 | Command | Module | Purpose |
 | --- | --- | --- |
 | `python azp.py ocr [--frame <png>] [--roi x1 y1 x2 y2]` | `ocr_tpl` | Run RapidOCR (ONNX) on live client or offline screenshot ROI |
-| `python azp.py read-f [--frame <png>]` | `ocr_tpl` | Read active `[F]` interact prompt text and classify (`chest/facility/built_facility/star_vein/gather/...`) |
+| `python azp.py read-f [--frame <png>]` | `ocr_tpl` | Read active `[F]` interact prompt (with CloudShell 720p tight-pill fallback) and classify (`chest/facility/built_facility/photo_spot/star_vein/challenge/gather/...`) |
 | `python azp.py hud-markers [--frame <png>] [--kinds ...] [--no-ocr]` | `ocr_tpl` | Detect 3D floating distance icons (`chest/challenge/wumi/egg`) + OCR distance (`m`) |
 | `python azp.py map-pois [--frame <png>] [--ocr]` | `ocr_tpl` | Extract world-map POIs (`star_vein_active/locked`, `facility_locked`, `shop_bag`, `boss`) with `safe_click` guard for `navmesh` |
 | `python azp.py check-anomaly [--frame <png>] [--no-ocr]` | `ocr_tpl` | Classify screen anomalies (`revive`, `tutorial_modal`, `confirm_dialog` + `have/need` check, `build_panel`, `floating_tip`) |
@@ -93,6 +102,6 @@ Run all live-window or MuMu IPC commands inside `windows-mcp` `PowerShell` from 
 
 ## Offline Verification
 ```powershell
-python tests/test_offline.py
+python tests/test_offline.py && python tests/test_cloud.py && python tests/test_navmesh.py
 ```
-Validates `vision.py` (HUD, blue-navy loading vs dark night grass, `[F]` pill, `Q` puzzle glow, confirm dialog, UID masking), `nav.py` (minimap heading & POI clustering), and `coop.py` (Home Ranch detection) against UID-masked real frames without touching the desktop.
+Validates `vision.py` (HUD, top-center World Boss HP bar, loading, `[F]` pill, `Q` glow, confirm dialog, UID masking), `nav.py` (PC & CloudShell 720p minimap heading/POI clustering), `detector.py` (night-sky-proof & 720p cabbage `R`-sonar CV), `ocr_tpl.py` (`photo_spot` & anomalies), `cloud.py` (`--backend cloud`), `navmesh.py` (EDT clearance, No-Go zones, `push_through`), and `coop.py`/`mumu.py` without touching the desktop.

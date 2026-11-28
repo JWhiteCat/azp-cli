@@ -295,13 +295,20 @@ def solve_cabbage_run(
     gain: float = 0.25,
     model_path: Optional[str] = None,
 ) -> Dict[str, object]:
-    """Real-time (~25 Hz BitBlt) seed-chasing solver for 变身菜鸡 (ONNX YOLO or lime-glow CV)."""
+    """Real-time (~25 Hz BitBlt / CloudShell PrintWindow) seed-chasing solver for 变身菜鸡.
+
+    Uses fast R-sonar blue-badge + lime-glow CV by default (only uses ONNX YOLO when ``model_path``
+    is explicitly passed, falling back to CV if YOLO returns 0 detections on a frame).
+    """
     gw = focus_game()
     yolo: Optional[det_mod.YoloOnnxDetector] = None
     if model_path:
         yolo = det_mod.YoloOnnxDetector(model_path=model_path)
-    elif det_mod.is_onnxruntime_available() and os.path.isfile(det_mod.DEFAULT_MODEL_PATH):
-        yolo = det_mod.YoloOnnxDetector(model_path=det_mod.DEFAULT_MODEL_PATH)
+
+    # CloudShell unadjustedMovement raw input matches PC ~6.0 px/deg yaw sensitivity
+    eff_gain = float(gain)
+    max_step = 240.0
+    sweep_step = 150
 
     l, t, _, _ = gw.client_rect
     x1, y1, x2, y2 = 140, 140, 1780, 880
@@ -311,7 +318,7 @@ def solve_cabbage_run(
     missed_streak = 0
     last_err = 0.0
     next_hop = t0 + 0.9
-    next_boost = t0 + 1.4
+    next_boost = t0 + 0.4
 
     with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
         ctl.key_down("w")
@@ -319,9 +326,10 @@ def solve_cabbage_run(
             while time.time() - t0 < max_sec:
                 rgb = grabber.grab_rgb()
                 frames += 1
+                dets = []
                 if yolo is not None:
                     dets, _ = yolo.detect_rgb(rgb, classes=("cabbage_seed",))
-                else:
+                if not dets:
                     dets = det_mod.detect_cabbage_seeds_cv(rgb, roi=(0, 0, rgb.shape[1], rgb.shape[0]))
                 if dets:
                     seen_frames += 1
@@ -336,7 +344,7 @@ def solve_cabbage_run(
                     err_x = cx - 960.0
                     last_err = err_x
                     if abs(err_x) > 18.0:
-                        step_dx = int(max(-240.0, min(240.0, err_x * gain)))
+                        step_dx = int(max(-max_step, min(max_step, err_x * eff_gain)))
                         steps = max(1, abs(step_dx) // 34)
                         ctl.mouse_move_rel(step_dx, 0, steps=steps, step_delay=0.002)
                     now = time.time()
@@ -357,7 +365,7 @@ def solve_cabbage_run(
                         ctl.tap("r", hold=0.05, after=0.0)
                         next_boost = now + 2.4
                     if 6 <= missed_streak <= 65:
-                        sweep = 160 if last_err >= 0 else -160
+                        sweep = sweep_step if last_err >= 0 else -sweep_step
                         ctl.mouse_move_rel(sweep, 0, steps=5, step_delay=0.002)
                     elif missed_streak > 85:
                         break

@@ -39,7 +39,12 @@ Always follow these four hard platform rules before sending any input:
    - Whenever pausing, asking the user, or finishing a run, always call `windows-mcp` `ControlStatus(release=true)`.
 4. **Exit Home Ranch before open-world runs**:
    - If `azp.py status` reports `in_home_ranch: true` (or `hud.confirm_dialog: true` for `是否要离开家园？`), run `python azp.py exit-home` (or let `coop-explore` auto-exit Home Ranch; pass `--no-exit-home` to opt out).
-5. **MuMu Emulator Backend (Zero-Focus-Hijack IPC 截图增强 & 触控增强)**:
+5. **AZP CloudShell Backend (`--backend cloud` — Recommended Pure Background Zero-Focus-Hijack)**:
+   - Built-in native C++20 WebView2 container (`CloudShell/dist/azp-cloud.exe`, window class `Azp.CloudShell`, `1280×720` client, auto-scaled from `1920×1080` logical coords) targeting official 《云·蓝色星原》 (`https://azurpromilia.manjuu.com/cloudgame`).
+   - Uses `PrintWindow` (~20–35ms/frame) + `PostMessageW -> WebView2 CDP` (`unadjustedMovement` raw input pointer lock): runs **100% in background without stealing desktop focus or Administrator/UIPI elevation**, even when covered by user windows.
+   - Manage lifecycle with `python azp.py cloud build|launch|status|close` and route any AZP subcommand via `python azp.py --backend cloud ...` (still run via `windows-mcp` `PowerShell` so `EnumWindows` sees the user desktop).
+   - CloudShell `1280×720` H.264 stream adaptations are built into `azp/nav.py` (low-res minimap white POI threshold `192` + `sat < 42`, golden-arrow chroma-shift `B < 178`, `unadjustedMovement` yaw matching PC `~6.0 px/deg` with CloudShell settle timing), `azp/ocr_tpl.py` (tight `[F]` pill OCR fallback), and `azp/detector.py` (night-sky-proof 720p `R`-sonar cabbage badge CV).
+6. **MuMu Emulator Backend (Zero-Focus-Hijack IPC 截图增强 & 触控增强)**:
    - When targeting MuMu Player 12 / NX (`com.manjuu.promilia`), use `azp.py mumu-*` commands or pass `--backend mumu` (optionally `--mumu-index <n>`, `--mumu-addr <host:port|emulator-xxxx>`, or `--mumu-path <dir>`).
    - `azp/mumu.py` automatically discovers the MuMu install root, enumerates instances via `MuMuManager.exe info -v all`, binds `nemu_get_display_id` to `com.manjuu.promilia` (avoiding other emulator instances like Arknights), checks `MuMuManager.exe version >= 6.3.2.0` before enabling IPC touch/key input (`nemu_input_event_finger_touch_down/up`, `nemu_input_event_key_down/up`, `nemu_input_text`), and captures 1920×1080 background RGBA frames via `nemu_capture_display` (~14ms/frame) with zero foreground focus hijack.
    - **Anti-cheat note**: On Android MuMu, `com.manjuu.promilia` may display a Tencent ACE emulator warning (`ACE安全风险提示：检测到您运行在模拟器内...`) upon entering the game world. Never attempt to bypass ACE; report it clearly to the user if encountered.
@@ -74,9 +79,10 @@ python azp.py map-pois --frame snaps/map.png --ocr
 # 2. Bake a 1920x1080 world-map screenshot into a cached 2.5D semantic costmap (roads, slopes, water, ruins, bosses)
 python azp.py nav-bake --map snaps/map.png --name wolf_north --preview snaps/wolf_north_debug.png
 
-# 3. Plan & execute closed-loop 2.5D A* navigation with online obstacle memory & automatic replanning
-python azp.py nav-plan --name wolf_north --start 352 585 --goal 630 530 --mode ground
-python azp.py nav-goto --name wolf_north --start 352 585 --goal 630 530 --max-legs 8
+# 3. Plan & execute closed-loop 2.5D A* navigation with EDT clearance weighting, polygon No-Go zones, push-through self-healing & trace export
+python azp.py nav-plan --name wolf_north --start 352 585 --goal 630 530 --mode ground --clearance-weight 1.0 --show-clearance
+python azp.py nav-obstacle nogo-add --name wolf_north --id cliff_a --nogo-mode ground --poly 900 400 980 400 980 480 900 480 --reason cliff
+python azp.py nav-goto --name wolf_north --start 352 585 --goal 630 530 --max-legs 8 --trace-out snaps/nav_trace.png
 
 # 4. Live 3D viewport perception: floating distance icons, [F] prompt OCR, and optional ONNX YOLO / hybrid CV
 python azp.py hud-markers             # detects chest/challenge/wumi/egg icons + OCRs distance (m) & steer_dx
@@ -108,14 +114,15 @@ python azp.py pois                    # minimap player heading (PCA narrow-tip) 
      ```
      Exit (`click 770 845`) and loot all 3 spawned chests (Bronze/Silver/Gold). Use `read-f` or sidestep past `拆除祖赞卡之梯` if it sits at slot #1 in the `[F]` list.
    - **Mount Race (`坐骑挑战`)**: Run `python azp.py solve-race --max-sec 65 --gain 0.28 [--restart]` (25Hz BitBlt with ONNX YOLO or anti-crystal-mountain CV).
-   - **Cabbage Chicken (`变身菜鸡`)**: Advance `呱呱` intro dialog via `dialog` (do **not** skip, which cancels), then run `python azp.py solve-cabbage --max-sec 48 --gain 0.34` (25Hz BitBlt dual `R`-sonar blue-badge + lime-seed detector with `Space`/`Ctrl` helicopter altitude control).
-   - **Multi-wave Rifts / Guarded Chests**: Use `python azp.py combat --sec 18 --no-early-exit` (prevents early exit during wave spawn gaps), then `azp.py interact --taps 6`.
+   - **Cabbage Chicken (`变身菜鸡`)**: Advance `呱呱` intro dialog via `dialog` (do **not** skip, which cancels), then run `python azp.py solve-cabbage --max-sec 52 --gain 0.22` (fast ~27ms night-sky-proof & 720p-CloudShell-proof `R`-sonar blue-badge + lime-seed CV by default; pass `--model models/azp_yolo.onnx` only if explicitly benchmarking YOLO; uses `Space`/`Ctrl` helicopter altitude control).
+   - **Photo Spot (`寻觅潜影`, `read-f` category `photo_spot`)**: Press `F` → switch angle `< 视角01 / 视角02 >` via `(855, 980)`/`(1065, 980)` → pan by dragging viewport directly → zoom in (`3x 77mm`) by dragging right zoom arc `(1645, 535)` **down** → wait for top pill cyan **`✓ 发现乌咪了!`** lock-on → click shutter `(1785, 535)` → `保存 (1482, 978)` → press `Esc` **once** (check `in_world_hud` before a 2nd `Esc`) to spawn the `+20 EXP` reward.
+   - **Multi-wave Rifts / Guarded Chests**: Use `python azp.py combat --sec 18 --no-early-exit` (prevents early exit during wave spawn gaps; enemy HP detector scans `y=80..740` including top-center World Boss bars), then `azp.py interact --taps 6`.
 5. **Star Melodies (`星律`), Chests, Wumi (`乌咪`) & New Kibo**:
    - Jump / mount-jump into floating golden Saturn-ring orbs (`星律`).
    - Aim at uncaptured / Shiny Kibo (species with white card icon next to nameplate) and run `python azp.py capture --throws 1`.
 6. **Fast Travel, Region Switching & Cooperative Patrol**:
    - Switch region maps via `python azp.py world-map sprout_valley` (or `charlulu`), run `map-pois` to locate targets, then run `python azp.py teleport <x> <y> --map-open` (automatically drags bottom-edge targets above the zoom bar before clicking).
-   - For rapid local clearing of clusters (Kibo puzzles + Booster Facilities + guarded chests + camps), use `python azp.py hunt-pois --steps 6 --max-dist 76 [--idle-sec 15]` (keep `--steps <= 6` per `PowerShell(timeout=115)` turn so JSON returns cleanly) — automatically approaches nearest uncompleted minimap POIs, escalates to `W+Space` 3D flight when blocked by cliffs at `dist_px >= 28`, fast-solves glowing `Q` puzzles (or falls back to wheel cycling), builds locked facilities via `read-f` + `build-facility` while skipping already-built `built_facility` prompts, clears aggroed combat, aborts on lethal `hazard_vignette`, and yields within ~30ms on physical user input when `--idle-sec > 0`.
+   - For rapid local clearing of clusters (Kibo puzzles + Booster Facilities + guarded chests + camps), use `python azp.py hunt-pois --steps 6 --max-dist 58 [--idle-sec 15]` (passing `--max-dist 58` cleanly skips off-map edge-pinned quest icons at `r ~ 62..74`; keep `--steps <= 6` per `PowerShell(timeout=115)` turn so JSON returns cleanly) — automatically approaches nearest uncompleted minimap POIs, escalates to `W+Space` 3D flight when blocked by cliffs at `dist_px >= 28`, fast-solves glowing `Q` puzzles (or falls back to wheel cycling), builds locked facilities via `read-f` + `build-facility` while skipping already-built `built_facility` prompts, clears aggroed combat, aborts on lethal `hazard_vignette`, and yields within ~30ms on physical user input when `--idle-sec > 0`.
 - Run `python azp.py coop-explore --idle-sec 15 --steps 10 --snap-dir snaps/coop_run` (with `PowerShell(timeout=120)`) for safe idle-aware patrol, or `python azp.py explore --steps 10 --step-sec 2.6` when foreground play is explicitly requested.
 
 ## 3. Distilling New Mechanics, YOLO Dataset & Committing Safely
@@ -136,9 +143,9 @@ Whenever encountering a new repeatable UI flow, puzzle, or minigame:
 ## 4. Verification & Clean Handoff
 
 Before concluding or committing:
-1. Run offline regression tests and CLI sanity check via `run_command` from the AZP project root:
+1. Run all offline regression test suites and CLI sanity check via `run_command` from the AZP project root:
    ```powershell
-   python tests/test_offline.py; python azp.py --help
+   python tests/test_offline.py && python tests/test_cloud.py && python tests/test_navmesh.py && python azp.py --help
    ```
 2. Verify live game is cleanly back in open-world HUD (`python azp.py status` or `bg-snap`).
 3. Release desktop control via `windows-mcp` `ControlStatus(release=true)`.

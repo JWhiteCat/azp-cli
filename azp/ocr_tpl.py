@@ -228,6 +228,8 @@ def _classify_interact_text(text: str) -> str:
         return "facility"
     if any(k in t for k in ("星脉", "节点", "激活", "锚点")):
         return "star_vein"
+    if any(k in t for k in ("拍照", "寻觅潜影", "潜影", "留影")):
+        return "photo_spot"
     if any(k in t for k in ("挑战", "开启", "试炼", "祖赞卡", "菜鸡", "竞赛", "变身")):
         return "challenge"
     if any(k in t for k in ("乌咪", "星律", "调查", "奇波蛋")):
@@ -255,6 +257,11 @@ def read_interact_prompt(img: Union[str, Image.Image, np.ndarray]) -> Dict[str, 
     # [F] prompt list sits at x=1140..1540, y=515..695
     ocr_res = ocr_roi(arr, roi=(1140, 515, 1540, 695), min_score=0.45)
     items = ocr_res["items"]  # type: ignore[assignment]
+    if not items and (has_f or ratio >= 0.35):
+        # CloudShell 720p H.264 stream fallback: tighter crop around the primary white [F] pill
+        # dramatically improves RapidOCR DBNet text-box recall on 2-4 char Chinese labels.
+        ocr_res = ocr_roi(arr, roi=(1175, 540, 1460, 594), min_score=0.40)
+        items = ocr_res["items"]  # type: ignore[assignment]
     options = [str(it["text"]) for it in items]
     primary = options[0] if options else ""
     return {

@@ -21,7 +21,12 @@ MM_R = 86
 
 
 def detect_minimap_pois(img) -> List[Dict[str, object]]:
-    """Cluster bright white POI icons on the circular minimap (Kibo puzzles, Wumi, Star Melodies, locks)."""
+    """Cluster bright white POI icons on the circular minimap (Kibo puzzles, Wumi, Star Melodies, locks).
+
+    Adapts brightness/pixel-count thresholds automatically for 1280x720 CloudShell video captures where
+    small white minimap icons soften to ~195-225 luma under H.264/bilinear scaling.
+    """
+    low_res = hasattr(img, "size") and img.size[0] <= 1360
     arr = vision._norm_arr(img)
     r = MM_R
     sub = arr[MM_CY - r : MM_CY + r, MM_CX - r : MM_CX + r]
@@ -30,7 +35,14 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
     # Exclude center player arrow (r < 17) and outer rim icons (r > 77)
     ring = (dist2 <= (r - 9) ** 2) & (dist2 >= 17 ** 2)
 
-    white = ring & (sub[:, :, 0] > 228) & (sub[:, :, 1] > 228) & (sub[:, :, 2] > 228)
+    if low_res:
+        sub16 = sub.astype(np.int16)
+        sat = np.max(sub16, axis=2) - np.min(sub16, axis=2)
+        white = ring & (sub[:, :, 0] > 192) & (sub[:, :, 1] > 192) & (sub[:, :, 2] > 192) & (sat < 42)
+        min_px = 10
+    else:
+        white = ring & (sub[:, :, 0] > 228) & (sub[:, :, 1] > 228) & (sub[:, :, 2] > 228)
+        min_px = 14
     # Dilate slightly to merge fragmented icon pixels (like padlock or bunny ears)
     merged = ndimage.binary_dilation(white, iterations=2)
     labeled, n = ndimage.label(merged)
@@ -39,7 +51,7 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
     for idx in range(1, n + 1):
         comp = (labeled == idx) & white
         px = int(comp.sum())
-        if px < 14:
+        if px < min_px:
             continue
         ys, xs = np.where(comp)
         dx = float(xs.mean() - r)
@@ -75,12 +87,24 @@ def estimate_player_heading(img) -> Optional[float]:
     Using the 3rd central moment along the principal axis uniquely identifies the sharp acute nose tip
     of the chevron and avoids 135-180 deg flips onto the rear wingtips.
     """
+    low_res = hasattr(img, "size") and img.size[0] <= 1360
     arr = vision._norm_arr(img)
     s = 11
     sub = arr[MM_CY - s : MM_CY + s, MM_CX - s : MM_CX + s].astype(np.int16)
     # Bright golden-yellow arrow body; isolate the connected component closest to minimap center (s, s)
     # so nearby yellow fog-border lines or egg/boss icons cannot corrupt the arrow PCA.
     gold = (sub[:, :, 0] > 200) & (sub[:, :, 1] > 160) & (sub[:, :, 2] < 140)
+    if low_res or int(gold.sum()) < 22:
+        # On 1280x720 CloudShell H.264 streams, bright golden arrow core chroma-shifts up to B~168;
+        # use yellow chroma separation (R - B > 40) to recover the full crisp arrowhead.
+        gold_cloud = (
+            (sub[:, :, 0] > 175)
+            & (sub[:, :, 1] > 145)
+            & (sub[:, :, 2] < 178)
+            & ((sub[:, :, 0] - sub[:, :, 2]) > 40)
+        )
+        if 12 <= int(gold_cloud.sum()) <= 150:
+            gold = gold_cloud
     labeled, n = ndimage.label(gold)
     if n > 1:
         best_lbl = 0
@@ -186,12 +210,13 @@ def approach_poi(
     img = capture_client(gw=gw)
     hud0 = vision.check_hud_state(img)
     flying = bool(hud0.get("is_flying"))
+    is_cloud = ctl._active_cloud() is not None
     heading = estimate_player_heading(img)
     turned_dx = 0
     if heading is not None:
-        # Closed-loop yaw alignment: compensates for foot vs mount vs flight camera sensitivity.
-        # Empirically calibrated flight yaw is ~5.8 px/deg (close to foot 6.35 px/deg) with ~0.5s banking inertia,
-        # plus a 180-deg arrow-PCA flip guard on pass 1+ so bright teal/ruin minimaps never reverse direction.
+        # Closed-loop yaw alignment: compensates for foot vs mount vs flight camera sensitivity
+        # (CloudShell unadjustedMovement raw input matches PC ~5.8-6.35 px/deg).
+        # Plus a 180-deg arrow-PCA flip guard on pass 1+ so bright teal/ruin minimaps never reverse direction.
         cur_heading = heading
         max_passes = 3 if flying else 2
         for pass_idx in range(max_passes):
@@ -210,18 +235,18 @@ def approach_poi(
             actions.turn_camera(step_dx, 0, steps=max(8, abs(step_dx) // 35), step_delay=0.010)
             turned_dx += step_dx
             expected_h = (cur_heading + (step_dx / gain)) % 360.0
-            time.sleep(0.12)
+            time.sleep(0.16 if is_cloud else 0.12)
             if pass_idx < max_passes - 1:
                 if abort_fn is not None and abort_fn():
                     return {"aborted": True}
-                ctl.hold_keys(["w"], 0.50 if flying else 0.22)
-                time.sleep(0.12)
+                ctl.hold_keys(["w"], 0.50 if flying else (0.34 if is_cloud else 0.22))
+                time.sleep(0.20 if is_cloud else 0.12)
                 h2 = estimate_player_heading(capture_client(gw=gw))
                 if h2 is None:
                     break
                 # Guard against occasional 180-deg arrow-PCA flip on bright teal/ruin minimap backgrounds
                 err_exp = abs((h2 - expected_h + 180.0) % 360.0 - 180.0)
-                if err_exp > 115.0:
+                if err_exp > 95.0:
                     h2 = (h2 + 180.0) % 360.0
                 cur_heading = h2
     if abort_fn is not None and abort_fn():

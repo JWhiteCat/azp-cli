@@ -471,27 +471,27 @@ def detect_cabbage_seeds_cv(rgb: np.ndarray, roi: Tuple[int, int, int, int] = (1
     cls_id = DEFAULT_CLASSES.index("cabbage_seed")
     dets: List[Detection] = []
 
-    # 1. Blue R-sonar circular target badges
-    blue = (a[:, :, 2] > 175) & (a[:, :, 1] > 105) & (a[:, :, 0] < 95) & ((a[:, :, 2] - a[:, :, 0]) > 95)
-    if int(blue.sum()) >= 25:
+    # 1. Blue R-sonar circular target badges (night-sky & quest-flower proof across 1080p PC & 720p CloudShell)
+    blue = (a[:, :, 2] > 185) & (a[:, :, 1] > 110) & (a[:, :, 0] < 78) & ((a[:, :, 2] - a[:, :, 0]) > 110)
+    if int(blue.sum()) >= 20:
         lbl, n = ndimage.label(ndimage.binary_dilation(blue, iterations=1))
         for idx in range(1, n + 1):
             comp = (lbl == idx) & blue
             cnt = int(comp.sum())
-            if cnt < 35 or cnt > 380:
+            if cnt < 22 or cnt > 420:
                 continue
             ys, xs = np.where(comp)
             bw = (int(xs.max() - xs.min()) + 1) * 2
             bh = (int(ys.max() - ys.min()) + 1) * 2
-            if not (20 <= bw <= 58 and 20 <= bh <= 58) or abs(bw - bh) > 18:
+            if not (18 <= bw <= 62 and 18 <= bh <= 62) or abs(bw - bh) > 20:
                 continue
             fx1, fy1 = int(xs.min()) * 2, int(ys.min()) * 2
             fx2, fy2 = min(sub.shape[1], (int(xs.max()) + 1) * 2), min(sub.shape[0], (int(ys.max()) + 1) * 2)
             patch = sub[fy1:fy2, fx1:fx2]
-            white = int(((patch[:, :, 0] > 215) & (patch[:, :, 1] > 215) & (patch[:, :, 2] > 215)).sum())
-            if white < 16:
+            white = int(((patch[:, :, 0] > 180) & (patch[:, :, 1] > 195) & (patch[:, :, 2] > 205)).sum())
+            if white < 10:
                 continue
-            score = min(0.97, 0.72 + min(0.24, white / 220.0))
+            score = min(0.97, 0.72 + min(0.24, white / 200.0))
             dets.append(
                 Detection(
                     cls_id=cls_id,
