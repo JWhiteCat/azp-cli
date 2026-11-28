@@ -482,7 +482,12 @@ def cmd_nav_bake(args: argparse.Namespace) -> None:
     )
     saved = cmap.save(cache_dir=args.cache_dir)
     if args.preview:
-        cmap.render_debug_overlay(base_image=im, mode="ground", out_path=args.preview)
+        cmap.render_debug_overlay(
+            base_image=im,
+            mode="ground",
+            out_path=args.preview,
+            show_clearance=args.show_clearance,
+        )
     print(
         json.dumps(
             {
@@ -507,10 +512,18 @@ def cmd_nav_plan(args: argparse.Namespace) -> None:
         (args.goal[0], args.goal[1]),
         mode=args.mode,
         smooth=not args.no_smooth,
+        clearance_weight=args.clearance_weight,
+        allow_push_through=not args.no_push_through,
     )
     if args.preview:
         base_im = Image.open(cmap.source_image) if (cmap.source_image and os.path.isfile(cmap.source_image)) else None
-        cmap.render_debug_overlay(base_image=base_im, path_result=plan, mode=args.mode, out_path=args.preview)
+        cmap.render_debug_overlay(
+            base_image=base_im,
+            path_result=plan,
+            mode=args.mode,
+            out_path=args.preview,
+            show_clearance=args.show_clearance,
+        )
         plan["preview"] = args.preview
     print(json.dumps(plan, ensure_ascii=False, indent=2))
 
@@ -538,6 +551,41 @@ def cmd_nav_obstacle(args: argparse.Namespace) -> None:
         )
         cmap.memory.save(mem_path)
         print(json.dumps({"ok": True, "op": "portal", "edge": edge.__dict__, "total": len(cmap.memory.portals)}, ensure_ascii=False, indent=2))
+    elif args.op == "nogo-add":
+        if not args.poly or len(args.poly) < 6 or len(args.poly) % 2 != 0:
+            raise SystemExit("nav-obstacle nogo-add requires --poly X1 Y1 X2 Y2 X3 Y3 ... (even count >= 6)")
+        pts = [(args.poly[i], args.poly[i + 1]) for i in range(0, len(args.poly), 2)]
+        zone = cmap.memory.add_nogo(pts, zone_id=args.id, mode=args.nogo_mode, label=args.reason)
+        cmap.memory.save(mem_path)
+        print(
+            json.dumps(
+                {"ok": True, "op": "nogo-add", "zone": zone.__dict__, "total": len(cmap.memory.nogo_zones)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    elif args.op == "nogo-del":
+        if not args.id:
+            raise SystemExit("nav-obstacle nogo-del requires --id ZONE_ID")
+        removed = cmap.memory.remove_nogo(args.id)
+        cmap.memory.save(mem_path)
+        print(
+            json.dumps(
+                {"ok": bool(removed), "op": "nogo-del", "id": args.id, "removed": bool(removed), "total": len(cmap.memory.nogo_zones)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    elif args.op == "reset-push-through":
+        count = cmap.memory.reset_push_through()
+        cmap.memory.save(mem_path)
+        print(
+            json.dumps(
+                {"ok": True, "op": "reset-push-through", "reset_count": count, "total": len(cmap.memory.obstacles)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     elif args.op == "clear":
         cmap.memory.clear()
         cmap.memory.save(mem_path)
@@ -575,6 +623,8 @@ def cmd_nav_goto(args: argparse.Namespace) -> None:
         spam_f=not args.no_spam_f,
         mount=args.mount,
         cache_dir=args.cache_dir,
+        trace_out=args.trace_out,
+        clearance_weight=args.clearance_weight,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
@@ -1344,6 +1394,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--px-per-sec", type=float, default=34.0, help="Calibrated sprint speed in map pixels/sec")
     s.add_argument("--cache-dir", default=navmesh.DEFAULT_CACHE_DIR)
     s.add_argument("--preview", default=None, help="Optional PNG path to save color-coded costmap preview")
+    s.add_argument("--show-clearance", action="store_true", help="Overlay EDT clearance corridors on --preview image")
     s.set_defaults(func=cmd_nav_bake)
 
     s = sub.add_parser("nav-plan", help="Plan an A* path on a baked 2.5D costmap (with obstacle memory)")
@@ -1352,15 +1403,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--goal", nargs=2, type=float, required=True, metavar=("X", "Y"))
     s.add_argument("--mode", choices=["ground", "fly"], default="ground")
     s.add_argument("--no-smooth", action="store_true")
+    s.add_argument("--clearance-weight", type=float, default=1.0, help="EDT clearance weighting factor (0 disables clearance bias)")
+    s.add_argument("--no-push-through", action="store_true", help="Disable automatic push-through fallback when online obstacles seal the only corridor")
+    s.add_argument("--show-clearance", action="store_true", help="Overlay EDT clearance corridors on --preview image")
     s.add_argument("--cache-dir", default=navmesh.DEFAULT_CACHE_DIR)
     s.add_argument("--preview", default=None, help="Optional PNG path to render path overlay")
     s.set_defaults(func=cmd_nav_plan)
 
-    s = sub.add_parser("nav-obstacle", help="Manage online obstacle memory & 3D portal edges for a costmap")
-    s.add_argument("op", choices=["list", "add", "portal", "clear"])
+    s = sub.add_parser("nav-obstacle", help="Manage online obstacle memory, static No-Go polygons & 3D portal edges for a costmap")
+    s.add_argument("op", choices=["list", "add", "portal", "nogo-add", "nogo-del", "reset-push-through", "clear"])
     s.add_argument("--name", default="sprout_valley")
     s.add_argument("--xy", nargs=2, type=float, default=None, metavar=("X", "Y"))
     s.add_argument("--dst", nargs=2, type=float, default=None, metavar=("X2", "Y2"))
+    s.add_argument("--poly", nargs="+", type=float, default=None, metavar="COORD", help="Flat polygon vertices X1 Y1 X2 Y2 X3 Y3 ... for nogo-add")
+    s.add_argument("--id", type=str, default="", help="Zone ID for nogo-add / nogo-del")
+    s.add_argument("--nogo-mode", choices=("ground", "all"), default="ground", help="Mode blocked by the static No-Go polygon")
     s.add_argument("--radius", type=float, default=24.0)
     s.add_argument("--penalty", type=float, default=18.0)
     s.add_argument("--action", default="jump", choices=["jump", "mushroom", "teleport", "fly"])
@@ -1387,6 +1444,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--mount", action="store_true", help="Summon fast ground mount (~1.75x speed) during nav-goto and dismount on arrival")
     s.add_argument("--no-sprint", action="store_true")
     s.add_argument("--no-spam-f", action="store_true")
+    s.add_argument("--clearance-weight", type=float, default=1.0, help="EDT clearance weighting factor (0 disables clearance bias)")
+    s.add_argument("--trace-out", type=str, default=None, help="Export planned vs measured trajectory debug PNG + JSON")
     s.add_argument("--cache-dir", default=navmesh.DEFAULT_CACHE_DIR)
     s.set_defaults(func=cmd_nav_goto)
 
