@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+from io import BytesIO
 import sys
 import tempfile
 import unittest
@@ -14,9 +16,9 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from azp_macos import detector, minigames, ocr_tpl, vision
-from azp_macos._compat import _NDImageShim
-from azp_macos.coords import CanvasGeometry
+from azp_macos import detector, minigames, ocr_tpl, vision, web_win  # noqa: E402
+from azp_macos._compat import _NDImageShim  # noqa: E402
+from azp_macos.coords import CanvasGeometry  # noqa: E402
 
 
 def flight_frame(width: int = 1920, height: int = 1080) -> Image.Image:
@@ -204,6 +206,95 @@ class PerceptionTests(unittest.TestCase):
         expected = np.zeros((3, 3), dtype=bool)
         expected[1, 1] = True
         np.testing.assert_array_equal(_NDImageShim.binary_erosion(np.ones((3, 3))), expected)
+
+    def test_capture_roi_zero_size_raises_and_checks_guards(self) -> None:
+        for eval_result in (None, {"w": 0, "h": 1080, "rx": 0, "ry": 0, "rw": 0, "rh": 0, "data": None}):
+            with self.subTest(eval_result=eval_result):
+                client = Mock()
+                client.eval.return_value = eval_result
+                with self.assertRaises(RuntimeError):
+                    web_win.capture_roi_np(client, 100, 100, 300, 220)
+                client.cdp.assert_not_called()
+                js = client.eval.call_args.args[0]
+                self.assertIn("!sourceW || !sourceH", js)
+                self.assertIn('getContext("2d")', js)
+                self.assertIn("SecurityError", js)
+
+    def test_capture_roi_security_error_falls_back_to_cdp_crop(self) -> None:
+        # Full canvas screenshot at 1280x720 representing a 1920x1080 native canvas
+        shot_img = Image.new("RGB", (1280, 720), (20, 30, 40))
+        draw = ImageDraw.Draw(shot_img)
+        # Paint a red marker inside native ROI (480, 270, 960, 540) => 1280x720 rect (320, 180, 640, 360)
+        draw.rectangle((320, 180, 639, 359), fill=(220, 40, 50))
+        buf = BytesIO()
+        shot_img.save(buf, format="JPEG", quality=95)
+
+        client = Mock()
+        client.eval.return_value = {
+            "w": 1920, "h": 1080, "rx": 10, "ry": 20, "rw": 1280, "rh": 720,
+            "dpr": 2, "data": None,
+        }
+        client.cdp.return_value = {"data": base64.b64encode(buf.getvalue()).decode("ascii")}
+
+        roi = web_win.capture_roi_np(client, 480, 270, 960, 540, quality=0.8)
+        self.assertEqual(roi.shape, (270, 480, 3))
+        self.assertGreater(float(roi[100:170, 150:330, 0].mean()), 200.0)
+        self.assertLess(float(roi[100:170, 150:330, 1].mean()), 60.0)
+        method, params = client.cdp.call_args.args
+        self.assertEqual(method, "Page.captureScreenshot")
+        self.assertEqual(params["clip"], {"x": 10, "y": 20, "width": 1280, "height": 720, "scale": 1})
+        self.assertEqual(params["quality"], 80)
+
+    def test_hybrid_detector_and_prelabel_preserve_non_16_9_template_scaling(self) -> None:
+        image = Image.new("RGB", (1920, 886), (40, 75, 45))
+        template = Image.open(ROOT / "templates" / "hud_chest.png").convert("RGB")
+        ui_scale = 886.0 / 1080.0
+        scaled_size = (round(template.width * ui_scale), round(template.height * ui_scale))
+        paste_xy = (900, 400)
+        image.paste(template.resize(scaled_size), paste_xy)
+
+        seen_shapes: list[tuple[int, int]] = []
+        real_match = ocr_tpl.match_template
+
+        def spy_match(img, *args, **kwargs):
+            arr = vision.to_rgb_array(Image.open(img).convert("RGB") if isinstance(img, str) else img)
+            seen_shapes.append(arr.shape[:2])
+            return real_match(img, *args, **kwargs)
+
+        det = detector.HybridDetector(model_path=None, conf_thres=0.74)
+        with patch.object(ocr_tpl, "match_template", side_effect=spy_match):
+            res = det.detect(image, classes=("chest",), use_ocr=False)
+
+        self.assertEqual(seen_shapes, [(886, 1920)])
+        self.assertEqual(res["count"], 1, res)
+        box = res["detections"][0]
+        expected_cx = paste_xy[0] + scaled_size[0] * 0.5
+        expected_cy_1080 = (paste_xy[1] + scaled_size[1] * 0.5) * (1080.0 / 886.0)
+        self.assertAlmostEqual(box["cx"], expected_cx, delta=4.0)
+        self.assertAlmostEqual(box["cy"], expected_cy_1080, delta=4.0)
+
+        with tempfile.TemporaryDirectory() as temp:
+            train_img_dir = Path(temp) / "images" / "train"
+            train_img_dir.mkdir(parents=True)
+            image.save(train_img_dir / "wide.png")
+            prelabel_shapes: list[tuple[int, int]] = []
+
+            def spy_prelabel(img, *args, **kwargs):
+                arr = vision.to_rgb_array(Image.open(img).convert("RGB") if isinstance(img, str) else img)
+                prelabel_shapes.append(arr.shape[:2])
+                return real_match(img, *args, **kwargs)
+
+            with patch.object(ocr_tpl, "match_template", side_effect=spy_prelabel):
+                summary = detector.prelabel_yolo_dataset(
+                    dataset_dir=temp, min_score=0.74, classes=("chest",),
+                )
+            self.assertEqual(prelabel_shapes, [(886, 1920)])
+            self.assertEqual(summary["total_boxes"], 1, summary)
+            label_line = (Path(temp) / "labels" / "train" / "wide.txt").read_text(encoding="utf-8").strip()
+            cls_id, cx_n, cy_n, _, _ = [float(tok) for tok in label_line.split()]
+            self.assertEqual(int(cls_id), 0)
+            self.assertAlmostEqual(cx_n, expected_cx / 1920.0, delta=0.01)
+            self.assertAlmostEqual(cy_n, (paste_xy[1] + scaled_size[1] * 0.5) / 886.0, delta=0.01)
 
 
 if __name__ == "__main__":

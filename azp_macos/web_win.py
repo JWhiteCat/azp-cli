@@ -189,8 +189,13 @@ def capture_canvas_pil(
         const dh = Math.max(1, Math.round(sourceH * {sc:.4f}));
         let tmp = window.__azpScaleCv || (window.__azpScaleCv = document.createElement("canvas"));
         if (tmp.width !== dw || tmp.height !== dh) {{ tmp.width = dw; tmp.height = dh; }}
-        tmp.getContext("2d").drawImage(cv, 0, 0, dw, dh);
-        data = tmp.toDataURL("{mime}"{q_arg});
+        const ctx = tmp.getContext("2d");
+        if (ctx) {{
+          ctx.drawImage(cv, 0, 0, dw, dh);
+          data = tmp.toDataURL("{mime}"{q_arg});
+        }} else {{
+          data = null;
+        }}
       }}
       }} catch (error) {{
         if (error.name !== "SecurityError") throw error;
@@ -267,22 +272,57 @@ def capture_roi_np(
     quality: float = 0.78,
 ) -> np.ndarray:
     """Ultra-fast (~6ms / ~150Hz) ROI crop directly from <canvas id='WelinkGameVideo'>."""
+    ix1, iy1 = int(x1), int(y1)
     rw = max(1, int(x2 - x1))
     rh = max(1, int(y2 - y1))
-    data_url = client.eval(
+    res = client.eval(
         f"""(() => {{
       const src = {CANVAS_SELECTOR_JS};
       if (!src) return null;
-      let tmp = window.__azpRoiCanvas || (window.__azpRoiCanvas = document.createElement("canvas"));
-      if (tmp.width !== {rw} || tmp.height !== {rh}) {{ tmp.width = {rw}; tmp.height = {rh}; }}
-      tmp.getContext("2d").drawImage(src, {int(x1)}, {int(y1)}, {rw}, {rh}, 0, 0, {rw}, {rh});
-      return tmp.toDataURL("image/jpeg", {quality:.2f});
+      const r = src.getBoundingClientRect();
+      const sourceW = src.videoWidth || src.width;
+      const sourceH = src.videoHeight || src.height;
+      if (!sourceW || !sourceH) return null;
+      let data = null;
+      try {{
+        let tmp = window.__azpRoiCanvas || (window.__azpRoiCanvas = document.createElement("canvas"));
+        if (tmp.width !== {rw} || tmp.height !== {rh}) {{ tmp.width = {rw}; tmp.height = {rh}; }}
+        const ctx = tmp.getContext("2d");
+        if (ctx) {{
+          ctx.drawImage(src, {ix1}, {iy1}, {rw}, {rh}, 0, 0, {rw}, {rh});
+          data = tmp.toDataURL("image/jpeg", {quality:.2f});
+        }}
+      }} catch (error) {{
+        if (error.name !== "SecurityError") throw error;
+        data = null;
+      }}
+      return {{
+        w: sourceW, h: sourceH,
+        rx: r.x, ry: r.y, rw: r.width, rh: r.height,
+        dpr: window.devicePixelRatio || 1,
+        data: data
+      }};
     }})()"""
     )
-    if not data_url:
-        raise RuntimeError("Failed to capture ROI from WelinkGameVideo canvas.")
-    raw = base64.b64decode(data_url.split(",", 1)[1])
-    return np.array(Image.open(BytesIO(raw)).convert("RGB"))
+    if not res or int(res.get("w", 0)) <= 0 or int(res.get("h", 0)) <= 0:
+        raise RuntimeError("Failed to capture ROI from WelinkGameVideo canvas (missing or zero size).")
+    if res.get("data"):
+        raw = base64.b64decode(res["data"].split(",", 1)[1])
+        return np.array(Image.open(BytesIO(raw)).convert("RGB"))
+
+    params: Dict[str, Any] = {
+        "format": "jpeg",
+        "quality": max(0, min(100, int(round(quality * 100)))),
+    }
+    if res.get("rw", 0) > 0 and res.get("rh", 0) > 0:
+        params["clip"] = {"x": res["rx"], "y": res["ry"], "width": res["rw"], "height": res["rh"], "scale": 1}
+    shot = client.cdp("Page.captureScreenshot", params)
+    raw = base64.b64decode(shot["data"])
+    img = Image.open(BytesIO(raw)).convert("RGB")
+    source_size = (int(res["w"]), int(res["h"]))
+    if img.size != source_size:
+        img = img.resize(source_size, Image.LANCZOS)
+    return np.array(img.crop((ix1, iy1, ix1 + rw, iy1 + rh)))
 
 
 def draw_grid(img: Image.Image, step: int = 160, ref_w: Optional[int] = None, ref_h: Optional[int] = None) -> Image.Image:

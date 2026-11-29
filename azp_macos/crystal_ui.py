@@ -37,6 +37,12 @@ _ALIASES = {
     "再挑战": ("再挑战", "再次挑战"),
 }
 
+_COST_ANCHOR_PATTERN = (
+    r"(?:需要消耗|需消耗|消耗|消費|消费|领取奖励|奖励需|需要消|需[^\d]{1,2}消|获取宝箱[^\d]{0,4}需)"
+)
+_COST_ANCHOR_RE = re.compile(_COST_ANCHOR_PATTERN)
+_COST_INLINE_RE = re.compile(_COST_ANCHOR_PATTERN + r"[^\d]{0,8}(\d{1,4})(?!\d|\s*[/／倍])")
+
 
 @dataclass
 class Screen:
@@ -163,6 +169,53 @@ def _tier_state(image: Image.Image, geom: CanvasGeometry, kind: str) -> Tuple[Op
     return None, tuple(available)
 
 
+def _parse_stamina(items: Sequence[Label], geom: CanvasGeometry) -> Optional[int]:
+    for label in items:
+        if label.center[0] < geom.width * 0.75 or label.center[1] > geom.height * 0.15:
+            continue
+        match = re.search(r"(?<!\d)(\d{1,4})\s*[/／]\s*(\d{1,3})(?!\d)", label.text)
+        if not match:
+            continue
+        current, maximum = int(match.group(1)), int(match.group(2))
+        if maximum > 0 and 0 <= current <= 9999:
+            return current
+    return None
+
+
+def _parse_cost(items: Sequence[Label], geom: CanvasGeometry, kind: str) -> Optional[int]:
+    for label in items:
+        if kind == "chest" and not _within(label, geom, (430, 350, 1110, 446), "center"):
+            continue
+        match = _COST_INLINE_RE.search(label.text)
+        if match:
+            amount = int(match.group(1))
+            if 0 < amount <= 900:
+                return amount
+    # Full-frame OCR occasionally splits off the numeric cost after its icon.
+    if kind == "chest":
+        row = sorted((label for label in items if _within(label, geom, (430, 365, 1110, 435), "center")),
+                     key=lambda label: label.center[0])
+        match = _COST_INLINE_RE.search(" ".join(label.text for label in row))
+        if match:
+            amount = int(match.group(1))
+            if 0 < amount <= 900:
+                return amount
+    if kind in ("daily", "prepare"):
+        for label in items:
+            if not _COST_ANCHOR_RE.search(label.text):
+                continue
+            adjacent = [other for other in items if other.center[0] > label.box[2]
+                        and other.center[0] - label.box[2] < 140 * geom.ui_scale
+                        and abs(other.center[1] - label.center[1]) < 18 * geom.ui_scale]
+            if not adjacent:
+                continue
+            nearest = min(adjacent, key=lambda item: item.center[0])
+            amount = re.search(r"(?<!\d)(\d{1,3})(?!\d|\s*[/／倍])", nearest.text)
+            if amount and 0 < int(amount.group(1)) <= 300:
+                return int(amount.group(1))
+    return None
+
+
 def parse_screen(
     image: Image.Image,
     geom: Optional[CanvasGeometry] = None,
@@ -205,45 +258,8 @@ def parse_screen(
     else:
         kind = "unknown"
 
-    stamina = None
-    for label in items:
-        if label.center[0] < geom.width * 0.75 or label.center[1] > geom.height * 0.15:
-            continue
-        match = re.search(r"(?<!\d)(\d{1,3})\s*[/／]\s*(\d{1,3})(?!\d)", label.text)
-        if match and 0 <= int(match.group(1)) <= int(match.group(2)):
-            stamina = int(match.group(1))
-            break
-
-    cost = None
-    for label in items:
-        if kind == "chest" and not _within(label, geom, (430, 350, 1110, 446), "center"):
-            continue
-        match = re.search(r"(?:需要消耗|需消耗|消耗|消費|消费)[^\d]{0,8}(\d{1,4})", label.text)
-        if match:
-            amount = int(match.group(1))
-            if 0 < amount <= 900:
-                cost = amount
-                break
-    # Full-frame OCR occasionally splits off the numeric cost after its icon.
-    if cost is None and kind == "chest":
-        row = sorted((label for label in items if _within(label, geom, (430, 365, 1110, 435), "center")),
-                     key=lambda label: label.center[0])
-        match = re.search(r"(?:需要消耗|需消耗|消耗)[^\d]{0,8}(\d{1,3})", " ".join(label.text for label in row))
-        if match:
-            cost = int(match.group(1))
-    if cost is None and kind in ("daily", "prepare"):
-        for label in items:
-            if "消耗" not in label.text:
-                continue
-            adjacent = [other for other in items if other.center[0] > label.box[2]
-                        and other.center[0] - label.box[2] < 140 * geom.ui_scale
-                        and abs(other.center[1] - label.center[1]) < 18 * geom.ui_scale]
-            if not adjacent:
-                continue
-            amount = re.search(r"(?<!\d)(\d{1,3})(?!\d)", min(adjacent, key=lambda item: item.center[0]).text)
-            if amount and 0 < int(amount.group(1)) <= 300:
-                cost = int(amount.group(1))
-                break
+    stamina = _parse_stamina(items, geom)
+    cost = _parse_cost(items, geom, kind)
 
     dropdown_labels = []
     multiplier = None

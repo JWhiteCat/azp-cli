@@ -12,9 +12,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from azp_macos import crystal_ui, ocr_tpl
-from azp_macos.coords import CanvasGeometry
-from azp_macos.crystal_ui import Label, parse_screen
+from azp_macos import crystal_ui, ocr_tpl  # noqa: E402
+from azp_macos.coords import CanvasGeometry  # noqa: E402
+from azp_macos.crystal_ui import Label, parse_screen  # noqa: E402
 
 FIXTURES = ROOT / "snaps" / "fixtures"
 
@@ -83,6 +83,40 @@ class CrystalUITests(unittest.TestCase):
         self.assertEqual(parse_screen(image, labels=items).cost, 30)
         self.assertIsNone(parse_screen(image, labels=items[:-1]).cost)
 
+    def test_cost_ocr_jitter_and_no_false_positives(self):
+        image = Image.new("RGB", (1200, 550), (65, 90, 80))
+        # RapidOCR 1.2.3 jitter on prepare_ii ("领取奖励需斐消毛" + adjacent "30")
+        jitter_split = [
+            label("开始委托", (900, 480)),
+            label("结晶萃取", (270, 120)),
+            label("90秒内完成挑战", (300, 250)),
+            label("领取奖励需斐消毛", (305, 374), 86),
+            label("30", (383, 374), 20),
+        ]
+        self.assertEqual(parse_screen(image, labels=jitter_split).cost, 30)
+        # Inline OCR jitter on daily/prepare
+        jitter_inline = [
+            label("单人挑战"), label("多人挑战"),
+            label("领取奖励需斐消毛30", (980, 312), 96),
+        ]
+        self.assertEqual(parse_screen(image, labels=jitter_inline).cost, 30)
+        # Non-cost labels with numbers (multiplier, stamina, challenge timer) must not set cost
+        no_cost = [
+            label("打开宝箱", (330, 150)),
+            label("领取结算", (820, 380)),
+            label("300/300", (1100, 25)),
+            label("消耗3倍领取", (740, 208)),
+            label("90秒内完成挑战", (300, 250)),
+        ]
+        self.assertIsNone(parse_screen(image, labels=no_cost).cost)
+
+    def test_stamina_allows_overflow_and_rejects_zero_max(self):
+        image = Image.new("RGB", (1200, 550), (65, 90, 80))
+        for text, expected in (("260/240", 260), ("1000/240", 1000), ("0/240", 0), ("0/0", None)):
+            with self.subTest(stamina=text):
+                items = [label("开始委托", (900, 480)), label(text, (1100, 25))]
+                self.assertEqual(parse_screen(image, labels=items).stamina, expected)
+
     def test_star_conditions_do_not_mark_completed_battle(self):
         image = Image.new("RGB", (1200, 550), (65, 90, 80))
         items = [label("挑战目标", (60, 50)), label("完成委托", (60, 94)),
@@ -128,7 +162,9 @@ class CrystalUITests(unittest.TestCase):
 @unittest.skipUnless(ocr_tpl.is_ocr_available(), "RapidOCR is optional")
 class RecordedOCRTests(unittest.TestCase):
     def test_real_prepare_and_reward_dialogs(self):
-        cases = (("prepare_i", "prepare", 300, 30, None, 1),
+        cases = (("daily_i", "daily", 300, 30, None, 1),
+                 ("daily_ii", "daily", 270, 30, None, 2),
+                 ("prepare_i", "prepare", 300, 30, None, 1),
                  ("prepare_ii", "prepare", 270, 30, None, 2),
                  ("chest_dropdown", "chest", 270, 30, 1, None),
                  ("chest_triple", "chest", 270, 90, 3, None))
@@ -137,8 +173,9 @@ class RecordedOCRTests(unittest.TestCase):
                 screen = parse_screen(Image.open(FIXTURES / ("crystal_" + name + ".jpg")))
                 self.assertEqual((screen.kind, screen.stamina, screen.cost, screen.multiplier, screen.difficulty),
                                  (kind, stamina, cost, multiplier, tier))
-                self.assertIsNotNone(screen.point("开始委托" if kind == "prepare" else "领取结算"))
-                if kind == "prepare":
+                button = {"daily": "单人挑战", "prepare": "开始委托", "chest": "领取结算"}[kind]
+                self.assertIsNotNone(screen.point(button))
+                if kind in ("daily", "prepare"):
                     self.assertTrue(screen.crystal)
                 if name == "chest_dropdown":
                     self.assertTrue(screen.dropdown_open)

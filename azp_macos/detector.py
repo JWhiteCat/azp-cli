@@ -553,6 +553,14 @@ def detect_cabbage_seeds_cv(rgb: np.ndarray, roi: Tuple[int, int, int, int] = (1
     return dets
 
 
+def _to_rgb_native(img: Union[str, os.PathLike[str], Image.Image, np.ndarray]) -> np.ndarray:
+    """Return an un-stretched RGB uint8 array so responsive template scaling sees native aspect."""
+    if isinstance(img, (str, os.PathLike)):
+        with Image.open(img) as im:
+            return vision.to_rgb_array(im.convert("RGB"))
+    return vision.to_rgb_array(img)
+
+
 class HybridDetector:
     """Unified 3D detector: runs ONNX YOLO when weights exist, otherwise uses template + upgraded CV fallback."""
 
@@ -582,7 +590,7 @@ class HybridDetector:
         use_ocr: bool = False,
     ) -> Tuple[List[Detection], float]:
         if self.yolo is not None:
-            return self.yolo.detect_rgb(rgb, classes=classes)
+            return self.yolo.detect_rgb(ocr_tpl._to_rgb_1080(rgb), classes=classes)
 
         t0 = time.perf_counter()
         wanted = set(classes) if classes else set(DEFAULT_CLASSES)
@@ -613,11 +621,13 @@ class HybridDetector:
                     Detection(cid, lbl, float(m["score"]), float(bx1), float(by1), float(bx2), float(by2), source="template_hud")
                 )
 
-        # 2. Minigame 3D targets (race_ring & cabbage_seed)
-        if "race_ring" in wanted:
-            dets.extend(detect_race_rings_cv(rgb))
-        if "cabbage_seed" in wanted:
-            dets.extend(detect_cabbage_seeds_cv(rgb))
+        # 2. Minigame 3D targets (race_ring & cabbage_seed) operate in 1920x1080 space
+        if "race_ring" in wanted or "cabbage_seed" in wanted:
+            rgb_1080 = ocr_tpl._to_rgb_1080(rgb)
+            if "race_ring" in wanted:
+                dets.extend(detect_race_rings_cv(rgb_1080))
+            if "cabbage_seed" in wanted:
+                dets.extend(detect_cabbage_seeds_cv(rgb_1080))
 
         dets.sort(key=lambda d: d.score, reverse=True)
         ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -629,7 +639,7 @@ class HybridDetector:
         classes: Optional[Sequence[str]] = None,
         use_ocr: bool = False,
     ) -> Dict[str, object]:
-        rgb = ocr_tpl._to_rgb_1080(img)
+        rgb = _to_rgb_native(img)
         dets, ms = self.detect_rgb(rgb, classes=classes, use_ocr=use_ocr)
         return {
             "ok": True,
@@ -773,7 +783,7 @@ def prelabel_yolo_dataset(
             if not fname.lower().endswith((".png", ".jpg", ".jpeg")):
                 continue
             fpath = os.path.join(img_dir, fname)
-            rgb = ocr_tpl._to_rgb_1080(fpath)
+            rgb = _to_rgb_native(fpath)
             dets, _ = det.detect_rgb(rgb, classes=classes, use_ocr=False)
             dets = [d for d in dets if d.score >= min_score]
             lines: List[str] = []
