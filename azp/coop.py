@@ -5,15 +5,16 @@ import ctypes
 import ctypes.wintypes as wintypes
 import os
 import random
-import sys
 import threading
 import time
 from typing import Dict, List, Optional
 
 from . import actions
+from . import backend
 from . import input_ctl as ctl
 from . import nav
 from . import vision
+from .minimap import is_home_ranch
 from .win import capture_client, find_game_window, focus_game, is_focused, user_idle_seconds
 
 WH_KEYBOARD_LL = 13
@@ -138,14 +139,6 @@ class PhysicalInputMonitor:
                 _user32.UnhookWindowsHookEx(hk_ms)
 
 
-def is_home_ranch(img) -> bool:
-    """Detect Home Ranch (星临者的家园): minimap player arrow visible, not loading, no combat skill bar."""
-    st = vision.check_hud_state(img)
-    if st["loading"] or st["in_world_hud"]:
-        return False
-    return nav.estimate_player_heading(img) is not None
-
-
 def is_confirm_dialog(img) -> bool:
     """Re-exported centered white modal confirmation detector from vision.py."""
     return vision.is_confirm_dialog(img)
@@ -189,12 +182,8 @@ def coop_explore(
     with PhysicalInputMonitor() as mon:
         active_session = False
 
-        def _is_cloud_active() -> bool:
-            mod = sys.modules.get("azp.cloud")
-            return bool(mod is not None and mod.get_active_cloud_backend() is not None)
-
         def _should_abort() -> bool:
-            if _is_cloud_active():
+            if backend.is_cloud_active():
                 return mon.is_interrupted()
             return mon.is_interrupted() or not is_focused(gw)
 
@@ -294,7 +283,7 @@ def coop_explore(
                 continue
 
             curr_img = capture_client(gw=gw)
-            mm_diff = vision.frame_diff(prev_img, curr_img, roi=(65, 45, 220, 198))
+            mm_diff = vision.frame_diff(prev_img, curr_img, roi=vision.MINIMAP_DIFF_ROI)
             entry["minimap_diff"] = round(mm_diff, 2)
 
             if entry["action"] in ("walk_collect", "approach_poi") and mm_diff < 3.2:
@@ -324,3 +313,22 @@ def coop_explore(
         "yields": yields,
         "log": log,
     }
+
+
+__all__ = [
+    "HOOKPROC",
+    "KBDLLHOOKSTRUCT",
+    "LLKHF_INJECTED",
+    "LLMHF_INJECTED",
+    "LRESULT",
+    "MSLLHOOKSTRUCT",
+    "POINT",
+    "PhysicalInputMonitor",
+    "WH_KEYBOARD_LL",
+    "WH_MOUSE_LL",
+    "WM_QUIT",
+    "coop_explore",
+    "is_confirm_dialog",
+    "is_home_ranch",
+    "wait_until_user_idle",
+]

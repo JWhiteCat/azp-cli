@@ -1,7 +1,11 @@
-"""High-level reusable game actions and open-world exploration loops."""
+"""High-level reusable game actions and open-world exploration loops.
+
+Reward claiming lives in :mod:`azp.rewards` and world-map/Home Ranch operations live in
+:mod:`azp.world_ops`; all public symbols and constants are re-exported here for backwards
+compatibility.
+"""
 from __future__ import annotations
 
-import json
 import os
 import random
 import time
@@ -9,7 +13,28 @@ from typing import Dict, List, Optional
 
 from . import input_ctl as ctl
 from . import vision
-from .win import GameWindow, capture_client, find_game_window, focus_game
+from .rewards import (
+    JOURNAL_MILESTONE_X,
+    JOURNAL_TABS,
+    build_booster_facility,
+    claim_codex_rewards,
+    claim_daily_activity,
+    claim_event_rewards,
+    claim_journal_rewards,
+    claim_travelogue_bp,
+    claim_valley_treasure,
+    dismiss_reward,
+)
+from .win import GameWindow, capture_client, focus_game
+from .world_ops import (
+    WORLD_ZONES,
+    _dismiss_map_drawer_if_open as _dismiss_map_drawer_if_open,
+    exit_home_ranch,
+    home_harvest,
+    map_teleport,
+    switch_world_zone,
+    wait_for_hud,
+)
 
 
 def ensure_focus() -> GameWindow:
@@ -133,64 +158,6 @@ def select_mount(mount_name: str) -> Dict[str, object]:
     return {"ok": True, "action": "select_mount", "mount": key, "slot": [x, y]}
 
 
-def dismiss_reward(clicks: int = 2, interval: float = 0.7) -> Dict[str, object]:
-    """Dismiss full-screen reward popups by clicking lower-center blank area."""
-    gw = ensure_focus()
-    for i in range(clicks):
-        ctl.mouse_click_client(960, 920, gw=gw)
-        if i + 1 < clicks:
-            time.sleep(interval)
-    return {"ok": True, "clicks": clicks}
-
-
-def wait_for_hud(timeout: float = 18.0, poll: float = 0.6) -> Dict[str, object]:
-    """Poll until open-world HUD returns (e.g. after teleporting or loading)."""
-    gw = find_game_window()
-    t0 = time.time()
-    last_hud = {}
-    while time.time() - t0 < timeout:
-        img = capture_client(gw=gw)
-        last_hud = vision.check_hud_state(img)
-        if last_hud["in_world_hud"]:
-            return {"ok": True, "elapsed": round(time.time() - t0, 2), "hud": last_hud}
-        time.sleep(poll)
-    return {"ok": False, "elapsed": round(time.time() - t0, 2), "hud": last_hud}
-
-
-def map_teleport(map_x: float, map_y: float, open_map_first: bool = True, timeout: float = 18.0) -> Dict[str, object]:
-    """Click a waypoint at (map_x, map_y) on the 1920x1080 map, click 传送 (1670, 1000), and wait for HUD.
-
-    Automatically pans the map upward first if ``map_y >= 885`` so the bottom zoom bar never intercepts the click.
-    """
-    gw = ensure_focus()
-    if open_map_first:
-        ctl.tap("m", hold=0.06, after=0.85)
-    else:
-        # If a right-hand parchment drawer (标记点 / facility card) is already open,
-        # the first click anywhere on the map only dismisses it instead of selecting the waypoint.
-        import numpy as np
-
-        cur_arr = np.asarray(capture_client(gw=gw).convert("RGB"))
-        drawer = cur_arr[120:320, 1520:1860]
-        spread = np.max(drawer, axis=2).astype(np.int16) - np.min(drawer, axis=2).astype(np.int16)
-        if float(drawer.mean()) > 205.0 and float(spread.mean()) < 22.0:
-            ctl.mouse_click_client(500, 500, gw=gw)
-            time.sleep(0.45)
-    click_x, click_y = float(map_x), float(map_y)
-    dragged_dy = 0.0
-    if click_y >= 885.0:
-        dragged_dy = 600.0 - click_y  # negative -> drag map upward
-        ctl.mouse_drag_client(960, 720, 960, 720 + dragged_dy, duration=0.35, steps=16, gw=gw)
-        time.sleep(0.45)
-        click_y = 600.0
-    ctl.mouse_click_client(click_x, click_y, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(1665, 975, gw=gw)
-    time.sleep(1.5)
-    res = wait_for_hud(timeout=timeout)
-    return {"ok": res["ok"], "target": [map_x, map_y], "clicked": [click_x, click_y], "dragged_dy": dragged_dy, "wait": res}
-
-
 def scan360(out_dir: str, prefix: str = "scan", yaw_step: int = 750, scale: float = 0.75) -> Dict[str, object]:
     """Capture 4-direction 360-degree panorama (0, 90, 180, 270 deg) for rapid scouting."""
     gw = ensure_focus()
@@ -213,282 +180,11 @@ def capture_kibo(throws: int = 1, wait_sec: float = 3.5) -> Dict[str, object]:
     """Enter Star-Bond aim mode (G), throw card(s) with LMB, wait, and exit aim mode (G)."""
     ensure_focus()
     ctl.tap("g", hold=0.06, after=0.6)
-    for i in range(throws):
+    for _ in range(throws):
         ctl.mouse_click_here("left", clicks=1, hold=0.08)
         time.sleep(wait_sec)
     ctl.tap("g", hold=0.06, after=0.4)
     return {"ok": True, "throws": throws}
-
-
-# Calibrated world-overview zone coordinates on 1920x1080 map after clicking 世界地图 (1810, 950)
-WORLD_ZONES: Dict[str, tuple[int, int]] = {
-    "charlulu": (800, 680),       # 夏露露村
-    "sprout_valley": (910, 440),  # 新芽山谷
-}
-
-
-def switch_world_zone(zone: str, open_map_first: bool = True) -> Dict[str, object]:
-    """Open map -> click 世界地图 (1810, 950) -> enter target region map."""
-    key = zone.lower().strip()
-    if key not in WORLD_ZONES:
-        raise ValueError(f"Unknown zone {zone!r}. Valid: {list(WORLD_ZONES)}")
-    gw = ensure_focus()
-    if open_map_first:
-        ctl.tap("m", hold=0.06, after=0.85)
-    else:
-        # If a right-hand parchment drawer (标记点 / facility card) is already open,
-        # the first click anywhere on the map only dismisses it instead of selecting the waypoint.
-        import numpy as np
-
-        cur_arr = np.asarray(capture_client(gw=gw).convert("RGB"))
-        drawer = cur_arr[120:320, 1520:1860]
-        spread = np.max(drawer, axis=2).astype(np.int16) - np.min(drawer, axis=2).astype(np.int16)
-        if float(drawer.mean()) > 205.0 and float(spread.mean()) < 22.0:
-            ctl.mouse_click_client(500, 500, gw=gw)
-            time.sleep(0.45)
-    ctl.mouse_click_client(1810, 950, gw=gw)
-    time.sleep(0.85)
-    zx, zy = WORLD_ZONES[key]
-    ctl.mouse_click_client(zx, zy, gw=gw)
-    time.sleep(0.9)
-    return {"ok": True, "zone": key, "click": [zx, zy]}
-
-
-def exit_home_ranch(timeout: float = 25.0) -> Dict[str, object]:
-    """Exit Home Ranch (星临者的家园) via H -> 确认 (1245, 660) and wait for open-world HUD."""
-    gw = ensure_focus()
-    img = capture_client(gw=gw)
-    if vision.is_confirm_dialog(img):
-        ctl.mouse_click_client(1245, 660, gw=gw)
-        time.sleep(0.8)
-    else:
-        ctl.tap("h", hold=0.06, after=0.9)
-        chk = capture_client(gw=gw)
-        if vision.is_confirm_dialog(chk):
-            ctl.mouse_click_client(1245, 660, gw=gw)
-            time.sleep(0.8)
-    wait_res = wait_for_hud(timeout=timeout, poll=0.8)
-    return {"ok": wait_res["ok"], "wait": wait_res}
-
-
-def home_harvest(return_to_world: bool = True, timeout: float = 25.0) -> Dict[str, object]:
-    """Enter Home Ranch (H), one-click harvest all production buildings (G -> 建筑管理 -> 一键收取), and optionally exit.
-
-    Live-verified to collect accumulated 尘石 (Dust Stone), 风铜矿, wood, crops, and all 7 elemental crystals.
-    """
-    from . import coop
-
-    gw = ensure_focus()
-    img = capture_client(gw=gw)
-    entered = False
-    if not coop.is_home_ranch(img):
-        ctl.tap("h", hold=0.06, after=1.1)
-        chk = capture_client(gw=gw)
-        if vision.is_confirm_dialog(chk):
-            ctl.mouse_click_client(1245, 660, gw=gw)
-            entered = True
-            t0 = time.time()
-            while time.time() - t0 < timeout:
-                time.sleep(0.8)
-                cur = capture_client(gw=gw)
-                if coop.is_home_ranch(cur):
-                    break
-        else:
-            return {"ok": False, "error": "home_enter_dialog_not_shown"}
-
-    # Open 家园中枢 (G) -> 建筑管理 (180, 730) -> 一键收取 (105, 895)
-    ctl.tap("g", hold=0.06, after=1.1)
-    ctl.mouse_click_client(180, 730, gw=gw)
-    time.sleep(1.0)
-    ctl.mouse_click_client(105, 895, gw=gw)
-    time.sleep(1.2)
-    # Close 收获物品 popup X (1855, 245) and dismiss any Home Ranch level-up banner (960, 950)
-    ctl.mouse_click_client(1855, 245, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(960, 950, gw=gw)
-    time.sleep(0.6)
-    ctl.mouse_click_client(960, 950, gw=gw)
-    time.sleep(0.5)
-    # Exit 建筑管理 & 家园中枢 cleanly without overshooting into the Esc pause menu
-    for _ in range(3):
-        if coop.is_home_ranch(capture_client(gw=gw)):
-            break
-        ctl.tap("esc", hold=0.06, after=0.7)
-
-    exit_res = exit_home_ranch(timeout=timeout) if return_to_world else None
-    return {
-        "ok": True if exit_res is None else bool(exit_res["ok"]),
-        "entered_home": entered,
-        "returned_to_world": return_to_world,
-        "exit": exit_res,
-    }
-
-
-def claim_valley_treasure(lv_clicks: int = 2) -> Dict[str, object]:
-    """Open M -> 探索度 (1850, 815) -> 山谷秘藏 (1200, 801) -> claim unlocked milestone rewards.
-
-    Clicks the left-hand level badge column (x=1390) across all 4 visible rows (y=415, 585, 760, 935)
-    so scrolled higher levels (e.g., Lv.5+) are claimed without accidentally opening reward item tooltips (x>=1520).
-    """
-    gw = ensure_focus()
-    ctl.tap("m", hold=0.06, after=1.0)
-    ctl.mouse_click_client(1850, 815, gw=gw)
-    time.sleep(0.9)
-    ctl.mouse_click_client(1200, 801, gw=gw)
-    time.sleep(0.9)
-    row_ys = (415, 585, 760, 935)
-    for _ in range(max(1, lv_clicks)):
-        for ry in row_ys:
-            ctl.mouse_click_client(1390, ry, gw=gw)
-            time.sleep(0.65)
-            ctl.mouse_click_client(960, 950, gw=gw)
-            time.sleep(0.4)
-    ctl.mouse_click_client(1865, 55, gw=gw)
-    time.sleep(0.55)
-    for _ in range(2):
-        ctl.tap("esc", hold=0.06, after=0.55)
-    return {"ok": True, "panel": "valley_treasure", "clicks": lv_clicks}
-
-
-# 1920x1080 Y (星之旅录) tab coordinates and bottom milestone orbs (50/120/190/220/260)
-JOURNAL_TABS: Dict[str, tuple[int, int]] = {
-    "main": (230, 175),       # 星轨旅录
-    "home": (230, 290),       # 筑梦据点
-    "adventure": (230, 390),  # 大冒险家
-    "companion": (230, 485),  # 旅伴手记
-    "trial": (230, 575),      # 试炼之路
-}
-JOURNAL_MILESTONE_X = (590, 780, 975, 1170, 1365)
-
-
-def claim_journal_rewards(
-    tabs: tuple[str, ...] = ("home", "adventure", "companion", "trial"),
-    clicks_per_tab: int = 2,
-    claim_milestones: bool = True,
-) -> Dict[str, object]:
-    """Open Y (星之旅录), sweep completed top-row tasks across tabs, and claim unlocked point milestone orbs."""
-    gw = ensure_focus()
-    ctl.tap("y", hold=0.06, after=1.0)
-    visited: List[str] = []
-    for name in tabs:
-        key = name.lower().strip()
-        if key not in JOURNAL_TABS:
-            continue
-        tx, ty = JOURNAL_TABS[key]
-        ctl.mouse_click_client(tx, ty, gw=gw)
-        time.sleep(0.65)
-        visited.append(key)
-        for _ in range(max(1, clicks_per_tab)):
-            # Completed tasks automatically sort to Row 1 (680, 195)
-            ctl.mouse_click_client(680, 195, gw=gw)
-            time.sleep(0.65)
-            ctl.mouse_click_client(960, 950, gw=gw)
-            time.sleep(0.45)
-    if claim_milestones:
-        for mx in JOURNAL_MILESTONE_X:
-            ctl.mouse_click_client(mx, 955, gw=gw)
-            time.sleep(0.55)
-            ctl.mouse_click_client(960, 950, gw=gw)
-            time.sleep(0.35)
-    ctl.tap("esc", hold=0.06, after=0.6)
-    return {"ok": True, "panel": "y_star_journal", "tabs": visited, "milestones": claim_milestones}
-
-
-def claim_event_rewards(journal_clicks: int = 2) -> Dict[str, object]:
-    """Open F1 (活动) -> 星临旅记 (165, 890) -> claim available rewards safely (avoids shifting 前往 rows)."""
-    gw = ensure_focus()
-    ctl.tap("f1", hold=0.06, after=1.1)
-    ctl.mouse_click_client(165, 890, gw=gw)
-    time.sleep(0.8)
-    for _ in range(journal_clicks):
-        ctl.mouse_click_client(1430, 680, gw=gw)
-        time.sleep(0.7)
-        ctl.mouse_click_client(960, 920, gw=gw)
-        time.sleep(0.45)
-    ctl.tap("esc", hold=0.06, after=0.6)
-    return {"ok": True, "panel": "f1_star_journal"}
-
-
-def claim_daily_activity(task_clicks: int = 4) -> Dict[str, object]:
-    """Open F5 (日常活跃), claim completed daily tasks and unlocked milestone chests (20..100)."""
-    gw = ensure_focus()
-    ctl.tap("f5", hold=0.06, after=1.5)
-    # Claim top-slot completed daily tasks (completed items shift up into row 1)
-    for _ in range(task_clicks):
-        ctl.mouse_click_client(1680, 235, gw=gw)
-        time.sleep(0.45)
-    # Claim milestone chests at 20, 40, 60, 80, 100
-    for cx in (800, 1010, 1215, 1425, 1635):
-        ctl.mouse_click_client(cx, 990, gw=gw)
-        time.sleep(0.65)
-        ctl.mouse_click_client(960, 920, gw=gw)
-        time.sleep(0.35)
-    ctl.tap("esc", hold=0.06, after=0.6)
-    return {"ok": True, "panel": "f5_daily"}
-
-
-def claim_travelogue_bp() -> Dict[str, object]:
-    """Open F2 (普罗米利亚游记), click 一键领取 on both 任务 and 奖励 tabs."""
-    gw = ensure_focus()
-    ctl.tap("f2", hold=0.06, after=1.0)
-    ctl.mouse_click_client(1740, 860, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(960, 920, gw=gw)
-    time.sleep(0.5)
-    ctl.mouse_click_client(815, 1030, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(1740, 860, gw=gw)
-    time.sleep(0.8)
-    ctl.mouse_click_client(960, 920, gw=gw)
-    time.sleep(0.5)
-    ctl.tap("esc", hold=0.06, after=0.6)
-    return {"ok": True, "panel": "f2_travelogue"}
-
-
-def claim_codex_rewards(clicks: int = 3) -> Dict[str, object]:
-    """Open Esc -> 星临图志 (1345, 990) -> 调查奖励 (1835, 995) and claim star-level Codex rewards."""
-    gw = ensure_focus()
-    ctl.tap("esc", hold=0.06, after=0.9)
-    ctl.mouse_click_client(1345, 990, gw=gw)
-    time.sleep(1.1)
-    for _ in range(max(1, clicks)):
-        ctl.mouse_click_client(1835, 995, gw=gw)
-        time.sleep(0.8)
-        ctl.mouse_click_client(960, 950, gw=gw)
-        time.sleep(0.5)
-    ctl.mouse_click_client(1865, 50, gw=gw)
-    time.sleep(0.6)
-    ctl.tap("esc", hold=0.06, after=0.5)
-    return {"ok": True, "panel": "codex_investigation", "clicks": clicks}
-
-
-def build_booster_facility(wait_after: float = 4.2) -> Dict[str, object]:
-    """Interact with a nearby Booster Facility (增效设施): handles both white repair modal and side build panel.
-
-    Works both from open-world (taps F first) and when the modal/panel is already open (e.g. after goto-bearing).
-    """
-    gw = ensure_focus()
-    img = capture_client(gw=gw)
-    hud = vision.check_hud_state(img)
-    if hud["in_world_hud"]:
-        ctl.tap("f", hold=0.06, after=1.15)
-        img = capture_client(gw=gw)
-        hud = vision.check_hud_state(img)
-
-    if vision.is_confirm_dialog(img):
-        ctl.mouse_click_client(1245, 660, gw=gw)
-        time.sleep(wait_after)
-        dismiss_reward(clicks=2, interval=0.5)
-        return {"ok": True, "mode": "repair_modal"}
-    if not hud["in_world_hud"] and not hud["loading"]:
-        # Right-hand 建造增效设施 parchment card: click 建造 (1570, 885), wait for cutscene, dismiss & Esc
-        ctl.mouse_click_client(1570, 885, gw=gw)
-        time.sleep(wait_after)
-        ctl.mouse_click_client(960, 950, gw=gw)
-        time.sleep(0.6)
-        ctl.tap("esc", hold=0.06, after=0.5)
-        return {"ok": True, "mode": "build_panel"}
-    return {"ok": False, "mode": "no_dialog", "hud": hud}
 
 
 def combat_burst(
@@ -565,7 +261,7 @@ def dialog_advance(max_steps: int = 20, interval: float = 0.45) -> Dict[str, obj
     """Advance dialogue/cutscene/reward popups until open-world HUD returns."""
     gw = ensure_focus()
     steps = 0
-    for i in range(max_steps):
+    for _ in range(max_steps):
         img = capture_client(gw=gw)
         st = vision.check_hud_state(img)
         if st["in_world_hud"]:
@@ -635,7 +331,7 @@ def explore_loop(
         curr_img = capture_client(gw=gw)
         diff = vision.frame_diff(prev_img, curr_img)
         # Minimap ROI diff is much more immune to mount idle bob / grass sway
-        mm_diff = vision.frame_diff(prev_img, curr_img, roi=(65, 45, 220, 198))
+        mm_diff = vision.frame_diff(prev_img, curr_img, roi=vision.MINIMAP_DIFF_ROI)
         entry["frame_diff"] = round(diff, 2)
         entry["minimap_diff"] = round(mm_diff, 2)
         entry["action"] = "walk_collect"
@@ -666,3 +362,37 @@ def explore_loop(
         "dialogs": dialogs,
         "log": log,
     }
+
+
+__all__ = [
+    "JOURNAL_MILESTONE_X",
+    "JOURNAL_TABS",
+    "KIBO_WHEEL_SLOTS",
+    "MOUNT_WHEEL_SLOTS",
+    "WORLD_ZONES",
+    "build_booster_facility",
+    "capture_kibo",
+    "claim_codex_rewards",
+    "claim_daily_activity",
+    "claim_event_rewards",
+    "claim_journal_rewards",
+    "claim_travelogue_bp",
+    "claim_valley_treasure",
+    "combat_burst",
+    "dialog_advance",
+    "dismiss_reward",
+    "ensure_focus",
+    "exit_home_ranch",
+    "explore_loop",
+    "home_harvest",
+    "interact_spam",
+    "kibo_puzzle",
+    "map_teleport",
+    "scan360",
+    "select_mount",
+    "switch_world_zone",
+    "toggle_mount",
+    "turn_camera",
+    "wait_for_hud",
+    "walk",
+]
