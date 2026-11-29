@@ -26,11 +26,12 @@
 
 ## 前置权限与环境说明
 
-- **PC 客户端**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，可通过 `python azp.py status` 确认 `privilege.can_send_input == true`。
-- **内置云游戏 CloudShell（零抢占前台、无需管理员权限）**：
+- **PC 客户端（`--backend pc`）**：`AzurPromilia.exe` 以管理员权限运行；请确保在**管理员权限终端**下运行，并通过 `python azp.py status` 确认 `privilege.can_send_input == true` 且窗口为 **`1920×1080`**（视觉函数会自动缩放，但 PC 端 `client_to_screen()` 点击与 GDI `BitBlt` 小游戏抓屏按 `1920×1080` 像素直出，不做等比缩放，因此原生 PC 端仅完整兼容 `1920×1080`）。
+- **内置云游戏 CloudShell（`--backend cloud`，零抢占前台、无需管理员权限）**：
   - 依赖 Windows 本机已安装的 Microsoft Edge WebView2 Runtime；构建阶段需要 Visual Studio 2022 C++ / CMake（首次运行 `python azp.py cloud build` 会自动下载并校验 WebView2 NuGet SDK，产物输出至 `CloudShell/dist/azp-cloud.exe`）。
   - 默认打开官方《云·蓝色星原》网页端（`manjuu` -> `https://azurpromilia.manjuu.com/cloudgame`），也可切换 `--cloud-url manjuu-alt`（`https://azurpromilia.manjuu.com/cloud/`）、`--cloud-url 163`（`https://cg.163.com`）或任意 `http(s)://` 地址；登录 Cookie 与缓存持久化保存在 `cache/cloud-shell/WebView2`。
-  - 所有操作通过 `PrintWindow` 后台截屏与 `PostMessageW -> WebView2 CDP` 投递，窗口被遮挡时依然可完整执行跑图、视角旋转、OCR、解谜与小游戏（逻辑坐标保持 `1920×1080`，自动等比缩放至 `1280×720` 物理客户区）。
+  - **分辨率兼容（同时兼容 720p 与 1080p 及任意 16:9 尺寸）**：所有操作通过 `PrintWindow` 后台截屏与 `PostMessageW -> WebView2 CDP` 投递，逻辑坐标保持 `1920×1080` 并按物理客户区真实宽高自动等比缩放，视觉/OCR 统一归一化，`nav.py` 按截图宽度 `<= 1360` 自动切换 720p 抗压缩阈值与 1080p 原生阈值。默认 `1280×720`（截屏 ~20–25ms，流畅度高）；若显示器为 2K+ 或 100% DPI 缩放，可用 `--width 1920 --height 1080` 启动以获得 1:1 像素对齐与更高 OCR/模板识别稳定性（`PrintWindow` 单帧耗时约升至 ~40–55ms）。
+  - **云游戏网页悬浮球推荐设置**：网页悬浮球本身不支持切换分辨率（分辨率由 CloudShell 启动窗口尺寸 `--width/--height` 控制）；建议在悬浮球内将画质设为 **原画**、帧率 **60帧**、**开启画质增强**、**关闭网络状态显示**（减少画面压缩糊化与左下角/顶部额外叠加干扰）。
 - **MuMu 模拟器（零抢占前台）**：通过 `external_renderer_ipc.dll` 直连渲染器 IPC，无需抢占前台焦点即可实现纯后台截图与多指触控；**触控增强**要求 `MuMuManager.exe version >= 6.3.2.0`（低于该版本自动降级 ADB）。注：实测手游端 `com.manjuu.promilia` 进入世界时可能触发腾讯 ACE 模拟器环境安全风险提示弹窗。
 
 ## 常用命令速查
@@ -39,6 +40,7 @@
 # 0. 内置云游戏 CloudShell（纯后台零抢占前台，无需管理员权限）
 python azp.py cloud build                                   # 编译原生 C++20 WebView2 容器 -> CloudShell/dist/azp-cloud.exe
 python azp.py cloud launch                                  # 启动官方《云·蓝色星原》网页端 (默认 1280x720，自动保存登录态)
+python azp.py cloud launch --width 1920 --height 1080       # 以 1080p 启动（2K+ 屏/100% 缩放推荐，与 720p 无缝兼容）
 python azp.py cloud launch --url 163 --width 1280 --height 720  # 切换网易云游戏或自定义 URL
 python azp.py cloud status                                  # 查看容器进程、截屏耗时、HUD/红点/小地图状态
 python azp.py --backend cloud snap --out snaps/cloud.png    # 纯后台 PrintWindow 截屏

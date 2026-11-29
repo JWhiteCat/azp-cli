@@ -6,10 +6,10 @@ Run all live-window, CloudShell, or MuMu IPC commands inside `windows-mcp` `Powe
 | Command | Module | Purpose |
 | --- | --- | --- |
 | `python azp.py cloud build` | `cloud`, `CloudShell` | Build native C++20 WebView2 container → `CloudShell/dist/azp-cloud.exe` |
-| `python azp.py cloud launch [--url manjuu\|manjuu-alt\|163\|<url>] [--width 1280] [--height 720]` | `cloud` | Launch official 《云·蓝色星原》 WebView2 container with persistent `cache/cloud-shell/WebView2` login state |
-| `python azp.py cloud status` | `cloud`, `vision` | Inspect CloudShell HWND, `PrintWindow` latency (~20–35ms), HUD, Home Ranch, minimap, and `red_dots` |
+| `python azp.py cloud launch [--url manjuu\|manjuu-alt\|163\|<url>] [--width 1280\|1920] [--height 720\|1080]` | `cloud` | Launch official 《云·蓝色星原》 WebView2 container with persistent `cache/cloud-shell/WebView2` login state (supports both 720p and 1080p / any 16:9; set web floating ball to 原画 / 60帧 / 开启画质增强 / 关闭网络状态显示) |
+| `python azp.py cloud status` | `cloud`, `vision` | Inspect CloudShell HWND, `PrintWindow` latency (~20–25ms @ 720p, ~40–55ms @ 1080p), HUD, Home Ranch, minimap, and `red_dots` |
 | `python azp.py cloud close` | `cloud` | Gracefully close CloudShell window while preserving login cookies |
-| `python azp.py --backend cloud <status\|snap\|click\|drag\|key\|run\|turn\|pois\|goto-bearing\|fly-bearing\|land\|hunt-pois\|solve-cabbage\|solve-zuzanka\|claim-*\|...>` | `cloud` | Route any AZP subcommand purely in background via `PrintWindow` + `PostMessageW -> WebView2 CDP` (`1920×1080` logical coords auto-scaled to `1280×720`) |
+| `python azp.py --backend cloud <status\|snap\|click\|drag\|key\|run\|turn\|pois\|goto-bearing\|fly-bearing\|land\|hunt-pois\|solve-cabbage\|solve-zuzanka\|claim-*\|...>` | `cloud` | Route any AZP subcommand purely in background via `PrintWindow` + `PostMessageW -> WebView2 CDP` (`1920×1080` logical coords auto-scaled to actual 720p/1080p client size; note `--backend pc` requires `1920×1080`) |
 
 ## MuMu Emulator Backend (Zero-Focus-Hijack 截图增强 & 触控增强)
 | Command | Module | Purpose |
