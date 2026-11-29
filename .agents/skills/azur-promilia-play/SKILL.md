@@ -93,7 +93,7 @@ python azp.py yolo-detect             # runs optional models/azp_yolo.onnx (zero
 python azp.py pois                    # minimap player heading (PCA narrow-tip) & clustered uncompleted POI bearings
 ```
 - Prefer `nav-goto` (passing `--start <x> <y>` from your last Star Vein teleport or `nav-localize`; add `--mount` for ~1.75× Wolf speed or `--mode fly` once regional flying is unlocked) for multi-hundred-meter routing around lakes, cliffs, and red World Boss danger bubbles.
-- For **3D free flight** (unlocked at Sprout Valley Lv.2+, `T` summons flying mount, `hud.is_flying` detected via right-hand `[Ctrl]` pill or bounded subtitle-proof `"Space"`+`"Shift"` captions):
+- For **3D free flight** (unlocked at Sprout Valley Lv.2+, **recommended mount: `森彩灵蝶`**, `T` summons flying mount, `hud.is_flying` detected via right-hand `[Ctrl]` pill or bounded subtitle-proof `"Space"`+`"Shift"` captions):
   - Use `python azp.py fly-bearing <deg> --sec <sec> --climb <sec> [--no-boost] [--land]` and `python azp.py land`.
   - **3D Map Tracking Trick (`追踪`)**: Click any locked Booster Facility on the map (`M`) → click `追踪 (1665, 975)` to pin a live 3D HUD marker with distance (`m`) and elevation arrow (`^`/`v`), then fly directly to it with `fly-bearing`.
   - **CRITICAL FLIGHT RULES**:
