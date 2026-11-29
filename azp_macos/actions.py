@@ -7,10 +7,10 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from . import input_ctl
 from .bridge import BridgeClient
 from .coords import JOURNAL_MILESTONE_X, JOURNAL_TABS, KIBO_WHEEL_SLOTS, MOUNT_WHEEL_SLOTS, UI_POINTS
-from . import input_ctl
-from .nav import DEFAULT_YAW_PX_PER_DEG
+from .nav_common import DEFAULT_YAW_PX_PER_DEG, action_stop_reason
 from .vision import analyze_frame, is_confirm_dialog, is_home_ranch, minimap_diff
 from .web_win import (
     DEFAULT_SNAP_QUALITY,
@@ -630,8 +630,6 @@ def explore(
     yaw_bias: float = 0.0,
 ) -> Dict[str, Any]:
     """Patrol with loot, combat, minimap stuck recovery and optional browser focus checks."""
-    from . import nav
-
     log: List[Dict[str, Any]] = []
     stop_reason = "completed"
     if snap_dir:
@@ -671,7 +669,7 @@ def explore(
                 input_ctl.turn(client, yaw_bias, 0.0)
             result = move(client, "w", sec=step_sec, sprint=sprint, spam_f=True, abort_fn=should_abort)
             aborted = bool(result["aborted"])
-        failure = nav.action_stop_reason(result) if result is not None else None
+        failure = action_stop_reason(result) if result is not None else None
         if should_abort():
             failure = "user_takeover"
         if failure is not None:
@@ -687,7 +685,7 @@ def explore(
             input_ctl.turn(client, 115.0 * yaw_px_per_deg, 0.0)
             time.sleep(0.25)
             result = move(client, "w", sec=1.2, sprint=False, jump=True, spam_f=False, abort_fn=should_abort)
-            failure = nav.action_stop_reason(result)
+            failure = action_stop_reason(result)
             if failure is not None:
                 stop_reason = failure
             aborted = bool(result["aborted"])
@@ -773,7 +771,7 @@ def coop_explore(
             else:
                 result = move(client, "w", sec=step_sec, sprint=True, spam_f=True, abort_fn=should_abort)
                 entry.update(action="walk_collect", result=result)
-        failure = nav.action_stop_reason(entry.get("result", {}))
+        failure = action_stop_reason(entry.get("result", {}))
         if should_abort():
             failure = "user_takeover"
         if failure is not None:

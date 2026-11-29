@@ -3,29 +3,50 @@
 from __future__ import annotations
 
 import math
+import os
 import time
-from contextlib import ExitStack
-from typing import Any, Dict, List, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 from PIL import Image
 
+from . import input_ctl, vision
 from ._compat import ndimage
-
 from .bridge import BridgeClient
 from .coords import KIBO_WHEEL_SLOTS, CanvasGeometry
-from . import input_ctl
-from . import vision
+from .nav_common import (
+    DEFAULT_YAW_PX_PER_DEG,
+    MM_CX,
+    MM_CY,
+    MM_R,
+    _hold_keys,
+    action_stop_reason,
+    shortest_angle_delta,
+)
 from .vision import analyze_frame, geom_from_array, minimap_bounds
 from .web_win import capture_canvas_np, capture_canvas_pil, get_user_idle_sec, install_user_activity_tracker
 
-# Empirically calibrated on WellLink Web Cloud Game (+1800px = +165 deg -> ~10.8 px/deg)
-DEFAULT_YAW_PX_PER_DEG = 10.8
-
-# Canonical 1920x1080 minimap geometry (also referenced by azp_macos/navmesh.py)
-MM_CX = 143
-MM_CY = 121
-MM_R = 86
+__all__ = [
+    "DEFAULT_YAW_PX_PER_DEG",
+    "MM_CX",
+    "MM_CY",
+    "MM_R",
+    "_hold_keys",
+    "action_stop_reason",
+    "approach_poi",
+    "detect_heading",
+    "detect_minimap_pois",
+    "detect_pois",
+    "estimate_player_heading",
+    "fly_to_bearing",
+    "goto_bearing",
+    "hunt_pois",
+    "safe_land",
+    "shortest_angle_delta",
+    "solve_puzzle",
+    "solve_puzzle_auto",
+]
 
 
 def detect_heading(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> Dict[str, Any]:
@@ -213,50 +234,6 @@ def detect_pois(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> Dict[
 def detect_minimap_pois(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> List[Dict[str, Any]]:
     """Return POI clusters using the upstream public API."""
     return detect_pois(img, geom)["pois"]
-
-
-def shortest_angle_delta(current_deg: float, target_deg: float) -> float:
-    """Return signed turn angle in (-180, 180] (+ means turn clockwise/right)."""
-    return ((target_deg - current_deg + 180.0) % 360.0) - 180.0
-
-
-def action_stop_reason(result: Dict[str, Any], fallback: str = "action_failed") -> Optional[str]:
-    """Read the failure reported by a navigation or gameplay action."""
-    if result.get("aborted"):
-        return str(result.get("stop_reason") or "user_takeover")
-    if result.get("aborted_hazard"):
-        return "hazard_vignette"
-    if result.get("error"):
-        return str(result["error"])
-    if result.get("interrupted"):
-        return "non_world_hud"
-    hud = result.get("hud_after") or result.get("hud") or {}
-    if hud.get("hazard_vignette"):
-        return "hazard_vignette"
-    if hud.get("in_world_hud") is False:
-        return "non_world_hud"
-    if result.get("ok") is False:
-        landing = result.get("landed") or {}
-        return str(result.get("stop_reason") or landing.get("error") or fallback)
-    return None
-
-
-def _hold_keys(client: BridgeClient, keys: Sequence[str], sec: float, abort_fn=None) -> bool:
-    """Hold keys with bounded cancellation checks and release every pressed key."""
-    with ExitStack() as cleanup:
-        if abort_fn is not None and abort_fn():
-            return False
-        if sec <= 0:
-            return True
-        for key in keys:
-            input_ctl.key_down(client, key)
-            cleanup.callback(input_ctl.key_up, client, key)
-        deadline = time.monotonic() + max(0.0, sec)
-        while time.monotonic() < deadline:
-            if abort_fn is not None and abort_fn():
-                return False
-            time.sleep(min(0.03, max(0.0, deadline - time.monotonic())))
-        return True
 
 
 def approach_poi(
@@ -566,6 +543,273 @@ def fly_to_bearing(
     }
 
 
+@dataclass
+class _HuntState:
+    stalled_streak: int = 0
+    last_bearing: Optional[float] = None
+    last_dist: Optional[float] = None
+    skip_f_once: bool = False
+
+
+def _check_step_failure(
+    result: Dict[str, Any],
+    should_abort: Callable[[], bool],
+    fallback: str = "action_failed",
+) -> Optional[str]:
+    failure = action_stop_reason(result, fallback)
+    if failure is None and should_abort():
+        return "user_takeover"
+    return failure
+
+
+def _save_hunt_snap(client: BridgeClient, snap_dir: Optional[str], step_idx: int, suffix: str) -> None:
+    if snap_dir:
+        capture_canvas_pil(client)[0].save(os.path.join(snap_dir, f"hunt_{step_idx:02d}_{suffix}.png"))
+
+
+def _step_recover(
+    client: BridgeClient,
+    entry: Dict[str, object],
+    stats: Dict[str, int],
+    state: _HuntState,
+    should_abort: Callable[[], bool],
+) -> Optional[str]:
+    from . import actions, ocr_tpl
+
+    if not ocr_tpl.is_ocr_available():
+        entry.update(action="paused_recovery", error="rapidocr_onnxruntime_required")
+        return "ocr_required_for_recovery"
+    try:
+        rec = ocr_tpl.recover_anomaly(client, auto_confirm_repair=True, abort_fn=should_abort)
+    except (RuntimeError, ImportError, OSError) as exc:
+        entry.update(action="paused_recovery", error=str(exc))
+        return "ocr_unavailable"
+    entry.update(action="recover", result=rec)
+    failure = action_stop_reason(rec, "recovery_failed")
+    if failure is not None:
+        return failure
+    stats["recoveries"] += 1
+    if rec.get("executed") in ("closed_build_panel", "built_and_closed", "cancelled_dialog"):
+        state.skip_f_once = True
+    if should_abort():
+        return "user_takeover"
+    if not analyze_frame(capture_canvas_pil(client)[0])["in_world_hud"]:
+        dismissed = actions.dismiss(client, clicks=2, abort_fn=should_abort)
+        failure = _check_step_failure(dismissed, should_abort)
+        if failure is not None:
+            return failure
+        input_ctl.press_key(client, "esc", hold=0.06)
+        time.sleep(0.5)
+    return None
+
+
+def _step_combat(
+    client: BridgeClient,
+    entry: Dict[str, object],
+    stats: Dict[str, int],
+    state: _HuntState,
+    should_abort: Callable[[], bool],
+    snap_dir: Optional[str],
+    step_idx: int,
+) -> Optional[str]:
+    from . import actions
+
+    res = actions.combat(client, sec=14.0, switch=True, abort_fn=should_abort)
+    entry.update(action="combat", result=res)
+    failure = _check_step_failure(res, should_abort, "combat_failed")
+    if failure is not None:
+        return failure
+    stats["combats_won"] += 1
+    state.stalled_streak = 0
+    _save_hunt_snap(client, snap_dir, step_idx, "combat")
+    return None
+
+
+def _step_puzzle(
+    client: BridgeClient,
+    entry: Dict[str, object],
+    stats: Dict[str, int],
+    state: _HuntState,
+    should_abort: Callable[[], bool],
+    snap_dir: Optional[str],
+    step_idx: int,
+) -> Optional[str]:
+    from . import actions
+
+    # Fast path: single Q solves auto-matched glowing puzzles in ~2.8s
+    input_ctl.press_key(client, "q", hold=0.06)
+    time.sleep(2.8)
+    hud_q = analyze_frame(capture_canvas_pil(client)[0])
+    if hud_q["in_world_hud"] and hud_q["near_kibo_puzzle"]:
+        puz_res = solve_puzzle_auto(
+            client,
+            elements=("fire", "grass", "light", "water", "earth", "ice", "thunder"),
+            abort_fn=should_abort,
+        )
+        solved = bool(puz_res.get("ok"))
+    else:
+        solved = bool(hud_q["in_world_hud"] and not hud_q["near_kibo_puzzle"])
+        puz_res = {"ok": solved, "solved_by": "quick_q" if solved else None}
+
+    failure = _check_step_failure(puz_res, should_abort, "puzzle_failed")
+    if failure is not None:
+        entry.update(action="solve_puzzle", result=puz_res)
+        return failure
+
+    for followup in (
+        actions.interact(client, taps=6, interval=0.18, abort_fn=should_abort),
+        actions.dismiss(client, clicks=2, abort_fn=should_abort),
+    ):
+        failure = action_stop_reason(followup)
+        if failure is not None:
+            entry.update(action="solve_puzzle", result=followup)
+            return failure
+
+    if solved:
+        stats["puzzles_solved"] += 1
+    entry.update(action="solve_puzzle", result=puz_res)
+    state.stalled_streak = 0
+    _save_hunt_snap(client, snap_dir, step_idx, "puzzle")
+    return None
+
+
+def _step_interact(
+    client: BridgeClient,
+    img: Image.Image,
+    entry: Dict[str, object],
+    stats: Dict[str, int],
+    state: _HuntState,
+    should_abort: Callable[[], bool],
+    snap_dir: Optional[str],
+    step_idx: int,
+) -> tuple[Optional[str], bool]:
+    """Handle an active [F] prompt. Returns (stop_reason, handled)."""
+    from . import actions, ocr_tpl
+
+    if not ocr_tpl.is_ocr_available():
+        entry.update(action="paused_interaction", error="rapidocr_onnxruntime_required")
+        return "ocr_required_for_interaction", True
+    try:
+        f_info = ocr_tpl.read_interact_prompt(img)
+    except (RuntimeError, ImportError, OSError) as exc:
+        entry.update(action="paused_interaction", error=str(exc))
+        return "ocr_unavailable", True
+
+    cat = str(f_info.get("category", "unknown"))
+    if cat == "built_facility":
+        # Already-built Booster Facility or teardown prompt: do not re-open modal, walk to next POI instead
+        state.skip_f_once = True
+        return None, False
+
+    if cat == "facility":
+        f_res = actions.build_facility(client, abort_fn=should_abort)
+        entry.update(action="build_facility", result=f_res)
+        failure = _check_step_failure(f_res, should_abort, "build_failed")
+        if failure is not None:
+            return failure, True
+        stats["facilities_built"] += 1
+        state.skip_f_once = True
+        state.stalled_streak = 0
+        _save_hunt_snap(client, snap_dir, step_idx, cat)
+        return None, True
+
+    action_name = f"interact_{cat}"
+    for followup in (
+        actions.interact(client, taps=6, interval=0.18, abort_fn=should_abort),
+        actions.dismiss(client, clicks=2, abort_fn=should_abort),
+    ):
+        failure = action_stop_reason(followup)
+        if failure is not None:
+            entry.update(action=action_name, result=followup)
+            return failure, True
+
+    stats["interacts_looted"] += 1
+    entry.update(action=action_name, prompt=f_info.get("primary"))
+    state.stalled_streak = 0
+    _save_hunt_snap(client, snap_dir, step_idx, cat)
+    return None, True
+
+
+def _step_approach_or_fly(
+    client: BridgeClient,
+    img: Image.Image,
+    entry: Dict[str, object],
+    stats: Dict[str, int],
+    state: _HuntState,
+    *,
+    max_dist: float,
+    allow_fly: bool,
+    should_abort: Callable[[], bool],
+) -> tuple[Optional[str], bool]:
+    """Approach the nearest uncompleted POI or escalate to flight. Returns (stop_reason, log_entry)."""
+    pois = [p for p in detect_minimap_pois(img) if (not p["completed"]) and float(p["dist_px"]) <= max_dist]
+    if not pois:
+        return "no_more_pois", False
+
+    target = pois[0]
+    bearing = float(target["bearing_deg"])
+    dist_px = float(target["dist_px"])
+    entry["target_poi"] = target
+
+    same_dir = state.last_bearing is not None and abs(shortest_angle_delta(state.last_bearing, bearing)) < 35.0
+    if same_dir and state.last_dist is not None and (state.last_dist - dist_px) < 6.0:
+        state.stalled_streak += 1
+    elif not same_dir:
+        state.stalled_streak = 0
+
+    if state.stalled_streak >= 3:
+        entry["action"] = "skip_unreachable_poi"
+        return "poi_unreachable", True
+
+    if state.stalled_streak >= 1 and allow_fly and dist_px >= 28.0:
+        # Escalate over cliff/rock obstruction via step-back + W+Space 3D flight (skip if already right next to POI)
+        back_deg = (bearing + 180.0) % 360.0
+        back_result = approach_poi(
+            client, target_bearing=back_deg, walk_sec=0.85, sprint=False, spam_f=False, unstuck=False, abort_fn=should_abort,
+        )
+        failure = _check_step_failure(back_result, should_abort, "approach_failed")
+        if failure is not None:
+            entry.update(action="step_back", result=back_result)
+            return failure, True
+
+        fly_sec = min(2.2, max(0.6, dist_px / 28.0))
+        f_res = fly_to_bearing(
+            client,
+            target_bearing=bearing,
+            fly_sec=fly_sec,
+            climb_sec=3.8,
+            boost=False,
+            land=True,
+            abort_fn=should_abort,
+        )
+        entry.update(action="fly_climb_poi", result=f_res)
+        failure = _check_step_failure(f_res, should_abort, "flight_failed")
+        if failure is not None:
+            return failure, True
+        stats["flight_climbs"] += 1
+    else:
+        walk_sec = min(3.0, max(0.7, dist_px / 18.0))
+        a_res = approach_poi(
+            client,
+            target_bearing=bearing,
+            walk_sec=walk_sec,
+            sprint=(dist_px > 26.0),
+            spam_f=not state.skip_f_once,
+            unstuck=True,
+            abort_fn=should_abort,
+        )
+        state.skip_f_once = False
+        entry.update(action="walk_to_poi", unstuck_count=a_res.get("unstuck_count", 0))
+        failure = _check_step_failure(a_res, should_abort, "approach_failed")
+        if failure is not None:
+            entry["result"] = a_res
+            return failure, True
+
+    state.last_bearing = bearing
+    state.last_dist = dist_px
+    return None, True
+
+
 def hunt_pois(
     client: BridgeClient,
     steps: int = 12,
@@ -578,13 +822,8 @@ def hunt_pois(
 
     With ``idle_sec > 0``, waits for the browser activity tracker and yields when the user resumes input.
     """
-    import os
-
-    from . import actions, ocr_tpl
-
     if snap_dir:
         os.makedirs(snap_dir, exist_ok=True)
-
     if idle_sec > 0:
         install_user_activity_tracker(client)
 
@@ -600,10 +839,7 @@ def hunt_pois(
         "flight_climbs": 0,
         "recoveries": 0,
     }
-    stalled_streak = 0
-    last_bearing: Optional[float] = None
-    last_dist: Optional[float] = None
-    skip_f_once = False
+    state = _HuntState()
     stop_reason = "completed"
 
     if idle_sec > 0:
@@ -612,6 +848,7 @@ def hunt_pois(
             if time.time() - t_wait > max(30.0, idle_sec * 3.0):
                 return {"ok": False, "stop_reason": "user_active_timeout", "steps_run": 0, "stats": stats, "log": log}
             time.sleep(0.5)
+
     for step_idx in range(1, max(0, steps) + 1):
         if _should_abort():
             stop_reason = "user_takeover"
@@ -619,6 +856,7 @@ def hunt_pois(
         img = capture_canvas_pil(client)[0]
         hud = analyze_frame(img)
         entry: Dict[str, object] = {"step": step_idx, "hud": hud}
+
         if hud["loading"]:
             time.sleep(1.5)
             entry["action"] = "wait_loading"
@@ -629,236 +867,34 @@ def hunt_pois(
             log.append(entry)
             stop_reason = "hazard_vignette"
             break
+
+        failure: Optional[str] = None
         if not hud["in_world_hud"]:
-            if not ocr_tpl.is_ocr_available():
-                entry.update(action="paused_recovery", error="rapidocr_onnxruntime_required")
-                log.append(entry)
-                stop_reason = "ocr_required_for_recovery"
-                break
-            try:
-                rec = ocr_tpl.recover_anomaly(client, auto_confirm_repair=True, abort_fn=_should_abort)
-            except (RuntimeError, ImportError, OSError) as exc:
-                entry.update(action="paused_recovery", error=str(exc))
-                log.append(entry)
-                stop_reason = "ocr_unavailable"
-                break
-            entry["action"] = "recover"
-            entry["result"] = rec
-            failure = action_stop_reason(rec, "recovery_failed")
-            if failure is not None:
-                log.append(entry)
-                stop_reason = failure
-                break
-            stats["recoveries"] += 1
-            if rec.get("executed") in ("closed_build_panel", "built_and_closed", "cancelled_dialog"):
-                skip_f_once = True
-            if _should_abort():
-                log.append(entry)
-                stop_reason = "user_takeover"
-                break
-            if not analyze_frame(capture_canvas_pil(client)[0])["in_world_hud"]:
-                dismissed = actions.dismiss(client, clicks=2, abort_fn=_should_abort)
-                failure = action_stop_reason(dismissed)
-                if failure is not None or _should_abort():
-                    log.append(entry)
-                    stop_reason = failure or "user_takeover"
-                    break
-                input_ctl.press_key(client, "esc", hold=0.06)
-                time.sleep(0.5)
+            failure = _step_recover(client, entry, stats, state, _should_abort)
             log.append(entry)
-            continue
-        if hud["in_combat"]:
-            res = actions.combat(client, sec=14.0, switch=True, abort_fn=_should_abort)
-            entry["action"] = "combat"
-            entry["result"] = res
-            failure = action_stop_reason(res, "combat_failed")
-            if failure is None and _should_abort():
-                failure = "user_takeover"
+        elif hud["in_combat"]:
+            failure = _step_combat(client, entry, stats, state, _should_abort, snap_dir, step_idx)
             log.append(entry)
-            if failure is not None:
-                stop_reason = failure
-                break
-            stats["combats_won"] += 1
-            stalled_streak = 0
-            if snap_dir:
-                capture_canvas_pil(client)[0].save(os.path.join(snap_dir, f"hunt_{step_idx:02d}_combat.png"))
-            continue
-        if hud["near_kibo_puzzle"]:
-            # Fast path: single Q solves auto-matched glowing puzzles in ~2.8s
-            input_ctl.press_key(client, "q", hold=0.06)
-            time.sleep(2.8)
-            hud_q = analyze_frame(capture_canvas_pil(client)[0])
-            if hud_q["in_world_hud"] and hud_q["near_kibo_puzzle"]:
-                puz_res = solve_puzzle_auto(client, elements=("fire", "grass", "light", "water", "earth", "ice", "thunder"), abort_fn=_should_abort)
-                solved = bool(puz_res.get("ok"))
-            else:
-                solved = bool(hud_q["in_world_hud"] and not hud_q["near_kibo_puzzle"])
-                puz_res = {"ok": solved, "solved_by": "quick_q" if solved else None}
-            failure = action_stop_reason(puz_res, "puzzle_failed")
-            if failure is None and _should_abort():
-                failure = "user_takeover"
-            if failure is not None:
-                entry.update(action="solve_puzzle", result=puz_res)
-                log.append(entry)
-                stop_reason = failure
-                break
-            loot = actions.interact(client, taps=6, interval=0.18, abort_fn=_should_abort)
-            failure = action_stop_reason(loot)
-            if failure is not None:
-                entry.update(action="solve_puzzle", result=loot)
-                log.append(entry)
-                stop_reason = failure
-                break
-            dismissed = actions.dismiss(client, clicks=2, abort_fn=_should_abort)
-            failure = action_stop_reason(dismissed)
-            if failure is not None:
-                entry.update(action="solve_puzzle", result=dismissed)
-                log.append(entry)
-                stop_reason = failure
-                break
-            if solved:
-                stats["puzzles_solved"] += 1
-            entry["action"] = "solve_puzzle"
-            entry["result"] = puz_res
+        elif hud["near_kibo_puzzle"]:
+            failure = _step_puzzle(client, entry, stats, state, _should_abort, snap_dir, step_idx)
             log.append(entry)
-            stalled_streak = 0
-            if snap_dir:
-                capture_canvas_pil(client)[0].save(os.path.join(snap_dir, f"hunt_{step_idx:02d}_puzzle.png"))
-            continue
-        if hud["has_interact_f"] and not skip_f_once:
-            if not ocr_tpl.is_ocr_available():
-                entry.update(action="paused_interaction", error="rapidocr_onnxruntime_required")
-                log.append(entry)
-                stop_reason = "ocr_required_for_interaction"
-                break
-            try:
-                f_info = ocr_tpl.read_interact_prompt(img)
-            except (RuntimeError, ImportError, OSError) as exc:
-                entry.update(action="paused_interaction", error=str(exc))
-                log.append(entry)
-                stop_reason = "ocr_unavailable"
-                break
-            cat = str(f_info.get("category", "unknown"))
-            if cat == "built_facility":
-                # Already-built Booster Facility or teardown prompt: do not re-open modal, walk to next POI instead
-                skip_f_once = True
-            elif cat == "facility":
-                f_res = actions.build_facility(client, abort_fn=_should_abort)
-                failure = action_stop_reason(f_res, "build_failed")
-                if failure is None and _should_abort():
-                    failure = "user_takeover"
-                if failure is not None:
-                    entry.update(action="build_facility", result=f_res)
-                    log.append(entry)
-                    stop_reason = failure
-                    break
-                stats["facilities_built"] += 1
-                skip_f_once = True
-                entry["action"] = "build_facility"
-                entry["result"] = f_res
-                log.append(entry)
-                stalled_streak = 0
-                if snap_dir:
-                    capture_canvas_pil(client)[0].save(os.path.join(snap_dir, f"hunt_{step_idx:02d}_{cat}.png"))
-                continue
-            else:
-                loot = actions.interact(client, taps=6, interval=0.18, abort_fn=_should_abort)
-                failure = action_stop_reason(loot)
-                if failure is not None:
-                    entry.update(action=f"interact_{cat}", result=loot)
-                    log.append(entry)
-                    stop_reason = failure
-                    break
-                dismissed = actions.dismiss(client, clicks=2, abort_fn=_should_abort)
-                failure = action_stop_reason(dismissed)
-                if failure is not None:
-                    entry.update(action=f"interact_{cat}", result=dismissed)
-                    log.append(entry)
-                    stop_reason = failure
-                    break
-                stats["interacts_looted"] += 1
-                entry["action"] = f"interact_{cat}"
-                entry["prompt"] = f_info.get("primary")
-                log.append(entry)
-                stalled_streak = 0
-                if snap_dir:
-                    capture_canvas_pil(client)[0].save(os.path.join(snap_dir, f"hunt_{step_idx:02d}_{cat}.png"))
-                continue
-        pois = [p for p in detect_minimap_pois(img) if (not p["completed"]) and float(p["dist_px"]) <= max_dist]
-        if not pois:
-            stop_reason = "no_more_pois"
-            break
-        target = pois[0]
-        bearing = float(target["bearing_deg"])
-        dist_px = float(target["dist_px"])
-        entry["target_poi"] = target
-        same_dir = last_bearing is not None and abs(((bearing - last_bearing + 180.0) % 360.0) - 180.0) < 35.0
-        if same_dir and last_dist is not None and (last_dist - dist_px) < 6.0:
-            stalled_streak += 1
-        elif not same_dir:
-            stalled_streak = 0
-        if stalled_streak >= 3:
-            entry["action"] = "skip_unreachable_poi"
-            log.append(entry)
-            stop_reason = "poi_unreachable"
-            break
-        if stalled_streak >= 1 and allow_fly and dist_px >= 28.0:
-            # Escalate over cliff/rock obstruction via step-back + W+Space 3D flight (skip if already right next to POI)
-            back_deg = (bearing + 180.0) % 360.0
-            back_result = approach_poi(client, target_bearing=back_deg, walk_sec=0.85, sprint=False, spam_f=False, unstuck=False, abort_fn=_should_abort)
-            failure = action_stop_reason(back_result, "approach_failed")
-            if failure is None and _should_abort():
-                failure = "user_takeover"
-            if failure is not None:
-                entry.update(action="step_back", result=back_result)
-                log.append(entry)
-                stop_reason = failure
-                break
-            fly_sec = min(2.2, max(0.6, dist_px / 28.0))
-            f_res = fly_to_bearing(
-                client,
-                target_bearing=bearing,
-                fly_sec=fly_sec,
-                climb_sec=3.8,
-                boost=False,
-                land=True,
-                abort_fn=_should_abort,
-            )
-            entry["action"] = "fly_climb_poi"
-            entry["result"] = f_res
-            failure = action_stop_reason(f_res, "flight_failed")
-            if failure is None and _should_abort():
-                failure = "user_takeover"
-            if failure is not None:
-                log.append(entry)
-                stop_reason = failure
-                break
-            stats["flight_climbs"] += 1
         else:
-            walk_sec = min(3.0, max(0.7, dist_px / 18.0))
-            a_res = approach_poi(
-                client,
-                target_bearing=bearing,
-                walk_sec=walk_sec,
-                sprint=(dist_px > 26.0),
-                spam_f=not skip_f_once,
-                unstuck=True,
-                abort_fn=_should_abort,
-            )
-            skip_f_once = False
-            entry["action"] = "walk_to_poi"
-            entry["unstuck_count"] = a_res.get("unstuck_count", 0)
-            failure = action_stop_reason(a_res, "approach_failed")
-            if failure is None and _should_abort():
-                failure = "user_takeover"
-            if failure is not None:
-                entry["result"] = a_res
-                log.append(entry)
-                stop_reason = failure
-                break
-        last_bearing = bearing
-        last_dist = dist_px
-        log.append(entry)
+            handled = False
+            if hud["has_interact_f"] and not state.skip_f_once:
+                failure, handled = _step_interact(client, img, entry, stats, state, _should_abort, snap_dir, step_idx)
+                if handled:
+                    log.append(entry)
+            if not handled:
+                failure, should_log = _step_approach_or_fly(
+                    client, img, entry, stats, state,
+                    max_dist=max_dist, allow_fly=allow_fly, should_abort=_should_abort,
+                )
+                if should_log:
+                    log.append(entry)
+
+        if failure is not None:
+            stop_reason = failure
+            break
 
     return {
         "ok": stop_reason in ("completed", "no_more_pois"),

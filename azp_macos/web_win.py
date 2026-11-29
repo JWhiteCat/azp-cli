@@ -3,12 +3,7 @@
 from __future__ import annotations
 
 import base64
-import ctypes
-import re
-import subprocess
 import sys
-import time
-from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -18,6 +13,38 @@ from PIL import Image, ImageDraw
 
 from .bridge import BridgeClient
 from .coords import CanvasGeometry
+from .os_probe import (
+    CHROME_BUNDLE_IDS,
+    _system_idle_function,
+    frontmost_bundle_id,
+    is_game_foreground,
+    system_user_idle_sec,
+)
+
+__all__ = [
+    "CANVAS_SELECTOR_JS",
+    "CHROME_BUNDLE_IDS",
+    "DEFAULT_CV_QUALITY",
+    "DEFAULT_SNAP_QUALITY",
+    "DEFAULT_SNAP_SCALE",
+    "_system_idle_function",
+    "capture_canvas_np",
+    "capture_canvas_pil",
+    "capture_page_pil",
+    "capture_roi_np",
+    "draw_grid",
+    "focus_tab",
+    "frontmost_bundle_id",
+    "get_canvas_geometry",
+    "get_user_idle_sec",
+    "get_web_state",
+    "install_user_activity_tracker",
+    "is_game_foreground",
+    "resize_chrome_window",
+    "save_snapshot",
+    "sys",
+    "system_user_idle_sec",
+]
 
 CANVAS_SELECTOR_JS = (
     'document.getElementById("WelinkGameVideo") || '
@@ -32,6 +59,97 @@ CANVAS_SELECTOR_JS = (
 DEFAULT_CV_QUALITY = 0.78
 DEFAULT_SNAP_SCALE = 0.67
 DEFAULT_SNAP_QUALITY = 0.78
+
+
+def _geom_from_capture_meta(res: Dict[str, Any]) -> CanvasGeometry:
+    return CanvasGeometry(
+        width=int(res["w"]),
+        height=int(res["h"]),
+        rect_x=float(res["rx"]),
+        rect_y=float(res["ry"]),
+        rect_w=float(res["rw"]),
+        rect_h=float(res["rh"]),
+        dpr=float(res.get("dpr", 1.0)),
+    )
+
+
+def _capture_canvas_data(
+    client: BridgeClient,
+    *,
+    fmt: str = "jpeg",
+    quality: float = DEFAULT_CV_QUALITY,
+    scale: float = 1.0,
+    roi: Optional[Tuple[int, int, int, int]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Evaluate in-browser canvas capture JS for a full frame or ROI crop."""
+    mime = "image/png" if fmt == "png" else "image/jpeg"
+    q_arg = "" if fmt == "png" else f", {float(quality):.2f}"
+    if roi is not None:
+        ix1, iy1, rw, rh = roi
+        draw_js = f"""
+        let tmp = window.__azpRoiCanvas || (window.__azpRoiCanvas = document.createElement("canvas"));
+        if (tmp.width !== {rw} || tmp.height !== {rh}) {{ tmp.width = {rw}; tmp.height = {rh}; }}
+        const ctx = tmp.getContext("2d");
+        if (ctx) {{
+          ctx.drawImage(cv, {ix1}, {iy1}, {rw}, {rh}, 0, 0, {rw}, {rh});
+          data = tmp.toDataURL("{mime}"{q_arg});
+        }}"""
+    else:
+        sc = max(0.1, min(1.0, float(scale)))
+        draw_js = f"""
+        if ({sc:.4f} >= 0.999 && typeof cv.toDataURL === "function") {{
+          data = cv.toDataURL("{mime}"{q_arg});
+        }} else {{
+          const dw = Math.max(1, Math.round(sourceW * {sc:.4f}));
+          const dh = Math.max(1, Math.round(sourceH * {sc:.4f}));
+          let tmp = window.__azpScaleCv || (window.__azpScaleCv = document.createElement("canvas"));
+          if (tmp.width !== dw || tmp.height !== dh) {{ tmp.width = dw; tmp.height = dh; }}
+          const ctx = tmp.getContext("2d");
+          if (ctx) {{
+            ctx.drawImage(cv, 0, 0, dw, dh);
+            data = tmp.toDataURL("{mime}"{q_arg});
+          }}
+        }}"""
+    return client.eval(
+        f"""(() => {{
+      const cv = {CANVAS_SELECTOR_JS};
+      if (!cv) return null;
+      const r = cv.getBoundingClientRect();
+      const sourceW = cv.videoWidth || cv.width;
+      const sourceH = cv.videoHeight || cv.height;
+      if (!sourceW || !sourceH) return null;
+      let data = null;
+      try {{{draw_js}
+      }} catch (error) {{
+        if (error.name !== "SecurityError") throw error;
+        data = null;
+      }}
+      return {{
+        w: sourceW, h: sourceH,
+        rx: r.x, ry: r.y, rw: r.width, rh: r.height,
+        dpr: window.devicePixelRatio || 1,
+        data: data
+      }};
+    }})()"""
+    )
+
+
+def _screenshot_fallback_pil(
+    client: BridgeClient,
+    res: Optional[Dict[str, Any]],
+    *,
+    fmt: str = "jpeg",
+    quality: float = DEFAULT_CV_QUALITY,
+) -> Image.Image:
+    """Fallback to CDP Page.captureScreenshot clipped to the canvas rect."""
+    params: Dict[str, Any] = {"format": "png" if fmt == "png" else "jpeg"}
+    if fmt != "png":
+        params["quality"] = max(0, min(100, int(round(quality * 100))))
+    if res and res.get("rw", 0) > 0 and res.get("rh", 0) > 0:
+        params["clip"] = {"x": res["rx"], "y": res["ry"], "width": res["rw"], "height": res["rh"], "scale": 1}
+    shot = client.cdp("Page.captureScreenshot", params)
+    raw = base64.b64decode(shot["data"])
+    return Image.open(BytesIO(raw)).convert("RGB")
 
 
 def get_web_state(client: BridgeClient) -> Dict[str, Any]:
@@ -101,15 +219,7 @@ def get_canvas_geometry(client: BridgeClient) -> CanvasGeometry:
     )
     if not info or not info.get("w") or not info.get("h") or not info.get("rw") or not info.get("rh"):
         raise RuntimeError("Cloud game <canvas id='WelinkGameVideo'> not found or has zero size.")
-    return CanvasGeometry(
-        width=int(info["w"]),
-        height=int(info["h"]),
-        rect_x=float(info["rx"]),
-        rect_y=float(info["ry"]),
-        rect_w=float(info["rw"]),
-        rect_h=float(info["rh"]),
-        dpr=float(info.get("dpr", 1.0)),
-    )
+    return _geom_from_capture_meta(info)
 
 
 def focus_tab(client: BridgeClient) -> Dict[str, Any]:
@@ -169,62 +279,11 @@ def capture_canvas_pil(
     When `scale < 1.0`, downscaling & JPEG encoding happen INSIDE Chrome on a reusable
     offscreen canvas before base64 transport (~17ms / ~128KB at scale=0.67, q=0.78).
     """
-    mime = "image/png" if fmt == "png" else "image/jpeg"
-    q_arg = "" if fmt == "png" else f", {float(quality):.2f}"
     sc = max(0.1, min(1.0, float(scale)))
-    res = client.eval(
-        f"""(() => {{
-      const cv = {CANVAS_SELECTOR_JS};
-      if (!cv) return null;
-      const r = cv.getBoundingClientRect();
-      const sourceW = cv.videoWidth || cv.width;
-      const sourceH = cv.videoHeight || cv.height;
-      if (!sourceW || !sourceH) return null;
-      let data;
-      try {{
-      if ({sc:.4f} >= 0.999 && typeof cv.toDataURL === "function") {{
-        data = cv.toDataURL("{mime}"{q_arg});
-      }} else {{
-        const dw = Math.max(1, Math.round(sourceW * {sc:.4f}));
-        const dh = Math.max(1, Math.round(sourceH * {sc:.4f}));
-        let tmp = window.__azpScaleCv || (window.__azpScaleCv = document.createElement("canvas"));
-        if (tmp.width !== dw || tmp.height !== dh) {{ tmp.width = dw; tmp.height = dh; }}
-        const ctx = tmp.getContext("2d");
-        if (ctx) {{
-          ctx.drawImage(cv, 0, 0, dw, dh);
-          data = tmp.toDataURL("{mime}"{q_arg});
-        }} else {{
-          data = null;
-        }}
-      }}
-      }} catch (error) {{
-        if (error.name !== "SecurityError") throw error;
-        data = null;
-      }}
-      return {{
-        w: sourceW, h: sourceH,
-        rx: r.x, ry: r.y, rw: r.width, rh: r.height,
-        dpr: window.devicePixelRatio || 1,
-        data: data
-      }};
-    }})()"""
-    )
+    res = _capture_canvas_data(client, fmt=fmt, quality=quality, scale=sc)
     if not res or not res.get("data"):
-        params: Dict[str, Any] = {"format": "png" if fmt == "png" else "jpeg"}
-        if fmt != "png":
-            params["quality"] = max(0, min(100, int(round(quality * 100))))
-        if res and res.get("rw", 0) > 0 and res.get("rh", 0) > 0:
-            params["clip"] = {"x": res["rx"], "y": res["ry"], "width": res["rw"], "height": res["rh"], "scale": 1}
-        shot = client.cdp("Page.captureScreenshot", params)
-        raw = base64.b64decode(shot["data"])
-        img = Image.open(BytesIO(raw)).convert("RGB")
-        if res:
-            geom = CanvasGeometry(
-                int(res["w"]), int(res["h"]), float(res["rx"]), float(res["ry"]),
-                float(res["rw"]), float(res["rh"]), float(res.get("dpr", 1)),
-            )
-        else:
-            geom = CanvasGeometry(img.width, img.height, 0, 0, img.width, img.height)
+        img = _screenshot_fallback_pil(client, res, fmt=fmt, quality=quality)
+        geom = _geom_from_capture_meta(res) if res else CanvasGeometry(img.width, img.height, 0, 0, img.width, img.height)
         size = (max(1, round(geom.width * sc)), max(1, round(geom.height * sc)))
         if img.size != size:
             img = img.resize(size, Image.LANCZOS)
@@ -232,16 +291,7 @@ def capture_canvas_pil(
 
     raw = base64.b64decode(res["data"].split(",", 1)[1])
     img = Image.open(BytesIO(raw)).convert("RGB")
-    geom = CanvasGeometry(
-        width=int(res["w"]),
-        height=int(res["h"]),
-        rect_x=float(res["rx"]),
-        rect_y=float(res["ry"]),
-        rect_w=float(res["rw"]),
-        rect_h=float(res["rh"]),
-        dpr=float(res.get("dpr", 1.0)),
-    )
-    return img, geom
+    return img, _geom_from_capture_meta(res)
 
 
 def capture_canvas_np(
@@ -275,50 +325,14 @@ def capture_roi_np(
     ix1, iy1 = int(x1), int(y1)
     rw = max(1, int(x2 - x1))
     rh = max(1, int(y2 - y1))
-    res = client.eval(
-        f"""(() => {{
-      const src = {CANVAS_SELECTOR_JS};
-      if (!src) return null;
-      const r = src.getBoundingClientRect();
-      const sourceW = src.videoWidth || src.width;
-      const sourceH = src.videoHeight || src.height;
-      if (!sourceW || !sourceH) return null;
-      let data = null;
-      try {{
-        let tmp = window.__azpRoiCanvas || (window.__azpRoiCanvas = document.createElement("canvas"));
-        if (tmp.width !== {rw} || tmp.height !== {rh}) {{ tmp.width = {rw}; tmp.height = {rh}; }}
-        const ctx = tmp.getContext("2d");
-        if (ctx) {{
-          ctx.drawImage(src, {ix1}, {iy1}, {rw}, {rh}, 0, 0, {rw}, {rh});
-          data = tmp.toDataURL("image/jpeg", {quality:.2f});
-        }}
-      }} catch (error) {{
-        if (error.name !== "SecurityError") throw error;
-        data = null;
-      }}
-      return {{
-        w: sourceW, h: sourceH,
-        rx: r.x, ry: r.y, rw: r.width, rh: r.height,
-        dpr: window.devicePixelRatio || 1,
-        data: data
-      }};
-    }})()"""
-    )
+    res = _capture_canvas_data(client, fmt="jpeg", quality=quality, roi=(ix1, iy1, rw, rh))
     if not res or int(res.get("w", 0)) <= 0 or int(res.get("h", 0)) <= 0:
         raise RuntimeError("Failed to capture ROI from WelinkGameVideo canvas (missing or zero size).")
     if res.get("data"):
         raw = base64.b64decode(res["data"].split(",", 1)[1])
         return np.array(Image.open(BytesIO(raw)).convert("RGB"))
 
-    params: Dict[str, Any] = {
-        "format": "jpeg",
-        "quality": max(0, min(100, int(round(quality * 100)))),
-    }
-    if res.get("rw", 0) > 0 and res.get("rh", 0) > 0:
-        params["clip"] = {"x": res["rx"], "y": res["ry"], "width": res["rw"], "height": res["rh"], "scale": 1}
-    shot = client.cdp("Page.captureScreenshot", params)
-    raw = base64.b64decode(shot["data"])
-    img = Image.open(BytesIO(raw)).convert("RGB")
+    img = _screenshot_fallback_pil(client, res, fmt="jpeg", quality=quality)
     source_size = (int(res["w"]), int(res["h"]))
     if img.size != source_size:
         img = img.resize(source_size, Image.LANCZOS)
@@ -412,70 +426,3 @@ def get_user_idle_sec(client: BridgeClient) -> float:
     })()"""
     )
     return float(val if val is not None else 9999.0)
-
-
-@lru_cache(maxsize=1)
-def _system_idle_function() -> Any:
-    if sys.platform != "darwin":
-        return None
-    try:
-        core_graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-        function = core_graphics.CGEventSourceSecondsSinceLastEventType
-        function.argtypes = (ctypes.c_int32, ctypes.c_uint32)
-        function.restype = ctypes.c_double
-        return function
-    except (OSError, AttributeError):
-        return None
-
-
-def system_user_idle_sec() -> Optional[float]:
-    """Read real macOS HID idle time independently of Chrome's focus emulation."""
-    function = _system_idle_function()
-    if function is None:
-        return None
-    # kCGEventSourceStateHIDSystemState, kCGAnyInputEventType.
-    return max(0.0, float(function(1, 0xFFFFFFFF)))
-
-
-_front_app_cache: Tuple[float, Optional[str]] = (float("-inf"), None)
-
-
-def frontmost_bundle_id() -> Optional[str]:
-    """Read the macOS front app through Launch Services without Automation access."""
-    global _front_app_cache
-    now = time.monotonic()
-    if now - _front_app_cache[0] < 0.25:
-        return _front_app_cache[1]
-    bundle_id = None
-    if sys.platform == "darwin":
-        try:
-            front = subprocess.run(
-                ["/usr/bin/lsappinfo", "front"], capture_output=True, text=True,
-                check=True, timeout=1.0,
-            ).stdout.strip()
-            details = subprocess.run(
-                ["/usr/bin/lsappinfo", "info", "-only", "bundleID", front],
-                capture_output=True, text=True, check=True, timeout=1.0,
-            ).stdout
-            match = re.search(r'"CFBundleIdentifier"\s*=\s*"([^\"]+)"', details)
-            if match:
-                bundle_id = match.group(1)
-        except (OSError, subprocess.SubprocessError):
-            pass
-    _front_app_cache = (now, bundle_id)
-    return bundle_id
-
-
-def is_game_foreground(client: BridgeClient, page: Optional[Dict[str, Any]] = None) -> bool:
-    """Check physical foreground state independently of CDP focus emulation."""
-    state = page or client.eval("({visibility: document.visibilityState, has_focus: document.hasFocus()})")
-    if state.get("visibility") != "visible":
-        return False
-    if sys.platform == "darwin":
-        bundle_id = frontmost_bundle_id()
-        if bundle_id is not None:
-            return bundle_id in {
-                "com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium",
-                "com.microsoft.edgemac", "com.brave.Browser",
-            }
-    return bool(state.get("has_focus"))

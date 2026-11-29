@@ -10,7 +10,6 @@ import queue
 import socket
 import struct
 import threading
-import time
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlparse
 

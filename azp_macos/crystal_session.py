@@ -5,13 +5,17 @@ from __future__ import annotations
 import re
 import time
 from typing import Callable
-from urllib.parse import urlsplit
 
 from . import input_ctl, ocr_tpl, vision, web_win
 from .bridge import BridgeClient
+from .bridge_auth import url_within_base
 from .cdp_ws import CDPError
 
 LOGIN_RESTORE_GRACE = 5.0
+OFFICIAL_GAME_BASES = (
+    "https://azurpromilia.manjuu.com/cloudgame",
+    "https://azurpromilia.manjuu.com/cloud",
+)
 
 _DOM_CONTROLS_JS = """
       const selector = 'button,[role=button],a,div,span';
@@ -35,13 +39,7 @@ _DOM_CONTROLS_JS = """
 
 def is_official_game_url(url: str) -> bool:
     """Accept the official game paths and their descendants."""
-    parsed = urlsplit(url)
-    return (
-        parsed.scheme == "https"
-        and parsed.netloc.lower() == "azurpromilia.manjuu.com"
-        and any(parsed.path.rstrip("/") == path or parsed.path.startswith(path + "/")
-                for path in ("/cloudgame", "/cloud"))
-    )
+    return any(url_within_base(url, base) for base in OFFICIAL_GAME_BASES)
 
 
 def _verify_target(client: BridgeClient) -> bool:
