@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-from scipy import ndimage
 import win32con
 import win32gui
 import win32ui
@@ -15,6 +13,7 @@ import win32ui
 from . import detector as det_mod
 from . import input_ctl as ctl
 from . import vision
+from .backend import get_active_backend
 from .win import capture_client, focus_game
 
 
@@ -38,8 +37,7 @@ class FastROIGrabber:
         self._logical_roi = logical_roi
         self._gw = gw
 
-        cloud_mod = sys.modules.get("azp.cloud")
-        self._cloud = cloud_mod.get_active_cloud_backend() if cloud_mod is not None else None
+        self._cloud = get_active_backend()
         if self._cloud is not None:
             self._hdesktop = None
             self._desktop_dc = None
@@ -59,7 +57,7 @@ class FastROIGrabber:
     def grab_rgb(self) -> np.ndarray:
         if self._cloud is not None:
             img = self._cloud.capture(gw=self._gw)
-            arr = vision._norm_arr(img)
+            arr = vision.to_rgb_1080(img)
             if self._logical_roi is not None:
                 x1, y1, x2, y2 = self._logical_roi
             else:
@@ -120,11 +118,11 @@ def solve_zuzanka_ladder(
     and fires F to drop each totem cleanly onto the stack.
     """
     gw = focus_game()
-    l, t, _, _ = gw.client_rect
+    left, top, _, _ = gw.client_rect
     x1, y1, x2, y2 = 420, 70, 1500, 330
     drops: List[Dict[str, object]] = []
 
-    with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
+    with FastROIGrabber(left + x1, top + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
         for drop_idx in range(1, max_drops + 1):
             full = capture_client(gw=gw)
             hud = vision.check_hud_state(full)
@@ -223,7 +221,7 @@ def solve_mount_race(
         ctl.tap("p", hold=0.06, after=0.3)
         time.sleep(5.5)
 
-    l, t, _, _ = gw.client_rect
+    left, top, _, _ = gw.client_rect
     x1, y1, x2, y2 = 80, 130, 1840, 780
     t0 = time.time()
     frames = 0
@@ -233,7 +231,7 @@ def solve_mount_race(
     next_dash = t0 + 1.2
     next_hud_chk = t0 + 2.5
 
-    with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
+    with FastROIGrabber(left + x1, top + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
         ctl.key_down("w")
         if sprint:
             time.sleep(0.04)
@@ -310,7 +308,7 @@ def solve_cabbage_run(
     max_step = 240.0
     sweep_step = 150
 
-    l, t, _, _ = gw.client_rect
+    left, top, _, _ = gw.client_rect
     x1, y1, x2, y2 = 140, 140, 1780, 880
     t0 = time.time()
     frames = 0
@@ -320,7 +318,7 @@ def solve_cabbage_run(
     next_hop = t0 + 0.9
     next_boost = t0 + 0.4
 
-    with FastROIGrabber(l + x1, t + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
+    with FastROIGrabber(left + x1, top + y1, x2 - x1, y2 - y1, logical_roi=(x1, y1, x2, y2), gw=gw) as grabber:
         ctl.key_down("w")
         try:
             while time.time() - t0 < max_sec:

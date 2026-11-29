@@ -8,472 +8,138 @@ window (`Azp.CloudShell`):
 - Proportional coordinate scaling from canonical 1920x1080 logical coordinates
   (or normalized 0..1 coordinates) to the physical CloudShell client size (default 1280x720).
 - Detached process launch, reuse, graceful `WM_CLOSE` shutdown, and URL preset resolution.
+
+Pure protocol packing lives in :mod:`azp.cloud_protocol`; pure config & preset resolution
+lives in :mod:`azp.cloud_config`. All public protocol and config symbols are re-exported
+here for backwards compatibility.
 """
 from __future__ import annotations
 
 import ctypes
-import math
 import os
-import struct
 import subprocess
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union
+from typing import Callable, Dict, Iterable, Iterator, Optional, Tuple, Union
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
-from .win import GameWindow, capture_background, find_game_window
-
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-WINDOW_CLASS = "Azp.CloudShell"
-DEFAULT_TITLE = "AZP CloudShell"
-DEFAULT_WIDTH = 1280
-DEFAULT_HEIGHT = 720
-LOGICAL_WIDTH = 1920
-LOGICAL_HEIGHT = 1080
-
-# Official & third-party cloud gaming web client presets
-URL_PRESETS: Dict[str, str] = {
-    "manjuu": "https://azurpromilia.manjuu.com/cloudgame",
-    "manjuu-alt": "https://azurpromilia.manjuu.com/cloud/",
-    "163": "https://cg.163.com",
-    "netease": "https://cg.163.com",
-}
-DEFAULT_URL_PRESET = "manjuu"
-DEFAULT_URL = URL_PRESETS[DEFAULT_URL_PRESET]
-
-# Default executable search paths (relative to repo root)
-EXE_CANDIDATE_RELPATHS: Tuple[str, ...] = (
-    os.path.join("CloudShell", "dist", "azp-cloud.exe"),
-    os.path.join("CloudShell", "build", "bin", "RelWithDebInfo", "azp-cloud.exe"),
-    os.path.join("CloudShell", "build", "bin", "Release", "azp-cloud.exe"),
-    os.path.join("bin", "azp-cloud.exe"),
+from .backend import get_active_backend, set_active_backend, use_backend
+from .cloud_config import (
+    DEFAULT_CAMERA_PX_PER_DEG,
+    DEFAULT_HEIGHT,
+    DEFAULT_REL_STEP_DELAY,
+    DEFAULT_TITLE,
+    DEFAULT_URL,
+    DEFAULT_URL_PRESET,
+    DEFAULT_WIDTH,
+    EXE_CANDIDATE_RELPATHS,
+    LOGICAL_HEIGHT,
+    LOGICAL_WIDTH,
+    ROOT_DIR,
+    URL_PRESETS,
+    WINDOW_CLASS,
+    CloudConfig,
+    find_cloud_exe,
+    normalize_backend_name,
+    resolve_url,
 )
-
-# Win32 window messages
-WM_CLOSE = 0x0010
-WM_KEYDOWN = 0x0100
-WM_KEYUP = 0x0101
-WM_CHAR = 0x0102
-WM_MOUSEMOVE = 0x0200
-WM_LBUTTONDOWN = 0x0201
-WM_LBUTTONUP = 0x0202
-WM_RBUTTONDOWN = 0x0204
-WM_RBUTTONUP = 0x0205
-WM_MBUTTONDOWN = 0x0207
-WM_MBUTTONUP = 0x0208
-WM_MOUSEWHEEL = 0x020A
-WM_XBUTTONDOWN = 0x020B
-WM_XBUTTONUP = 0x020C
-WM_MOUSEHWHEEL = 0x020E
-
-# Mouse key state flags (wParam)
-MK_LBUTTON = 0x0001
-MK_RBUTTON = 0x0002
-MK_SHIFT = 0x0004
-MK_CONTROL = 0x0008
-MK_MBUTTON = 0x0010
-MK_XBUTTON1 = 0x0020
-MK_XBUTTON2 = 0x0040
-
-XBUTTON1 = 0x0001
-XBUTTON2 = 0x0002
-
-WHEEL_DELTA = 120
-
-# Camera steering calibration defaults (inspired by MaaEnd CloudWeb + LSXY 6.35 px/deg)
-DEFAULT_CAMERA_PX_PER_DEG = 6.35
-DEFAULT_MAX_REL_STEP = 120
-DEFAULT_REL_STEP_DELAY = 0.012
+from .cloud_protocol import (
+    DEFAULT_MAX_REL_STEP,
+    EXTENDED_VKS,
+    KEY_NAME_TO_VK,
+    KF_EXTENDED_LPARAM_BIT,
+    KF_KEYUP_LPARAM_BITS,
+    MK_CONTROL,
+    MK_LBUTTON,
+    MK_MBUTTON,
+    MK_RBUTTON,
+    MK_SHIFT,
+    MK_XBUTTON1,
+    MK_XBUTTON2,
+    MOUSE_BUTTON_SPECS,
+    WHEEL_DELTA,
+    WM_CHAR,
+    WM_CLOSE,
+    WM_KEYDOWN,
+    WM_KEYUP,
+    WM_LBUTTONDOWN,
+    WM_LBUTTONUP,
+    WM_MBUTTONDOWN,
+    WM_MBUTTONUP,
+    WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE,
+    WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN,
+    WM_RBUTTONUP,
+    WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
+    XBUTTON1,
+    XBUTTON2,
+    batch_relative_deltas,
+    encode_utf16_units,
+    make_key_lparam,
+    make_lparam,
+    make_wheel_wparam,
+    resolve_vk,
+    unpack_lparam,
+)
+from .vision import postprocess_capture
+from .win import GameWindow, capture_background, find_game_window
 
 # Process creation flags for detached CloudShell launch
 DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
-# Extended key bit in Win32 WM_KEYDOWN / WM_KEYUP lParam (bit 24)
-KF_EXTENDED_LPARAM_BIT = 1 << 24
-KF_KEYUP_LPARAM_BITS = (1 << 30) | (1 << 31)
-
-# Canonical key name -> (Win32 VK code, is_extended)
-# Matches CloudShell/src/KeyMap.cpp and InputBridge.cpp contract.
-KEY_NAME_TO_VK: Dict[str, Tuple[int, bool]] = {
-    # Letters A-Z
-    **{chr(ord("a") + i): (0x41 + i, False) for i in range(26)},
-    # Top-row digits 0-9
-    **{str(i): (0x30 + i, False) for i in range(10)},
-    # Function keys F1-F24
-    **{f"f{i}": (0x6F + i, False) for i in range(1, 25)},
-    # Numpad digits
-    **{f"num{i}": (0x60 + i, False) for i in range(10)},
-    **{f"numpad{i}": (0x60 + i, False) for i in range(10)},
-    # Control & navigation keys
-    "esc": (0x1B, False),
-    "escape": (0x1B, False),
-    "enter": (0x0D, False),
-    "return": (0x0D, False),
-    "numpadenter": (0x0D, True),
-    "tab": (0x09, False),
-    "space": (0x20, False),
-    "backspace": (0x08, False),
-    "back": (0x08, False),
-    "caps": (0x14, False),
-    "capslock": (0x14, False),
-    # Extended navigation keys (bit 24 set)
-    "up": (0x26, True),
-    "down": (0x28, True),
-    "left": (0x25, True),
-    "right": (0x27, True),
-    "insert": (0x2D, True),
-    "ins": (0x2D, True),
-    "delete": (0x2E, True),
-    "del": (0x2E, True),
-    "home": (0x24, True),
-    "end": (0x23, True),
-    "pageup": (0x21, True),
-    "pgup": (0x21, True),
-    "pagedown": (0x22, True),
-    "pgdn": (0x22, True),
-    # Modifiers
-    "shift": (0xA0, False),
-    "lshift": (0xA0, False),
-    "rshift": (0xA1, False),
-    "ctrl": (0xA2, False),
-    "lctrl": (0xA2, False),
-    "rctrl": (0xA3, True),
-    "alt": (0xA4, False),
-    "lalt": (0xA4, False),
-    "ralt": (0xA5, True),
-    "win": (0x5B, True),
-    "lwin": (0x5B, True),
-    "meta": (0x5B, True),
-    "rwin": (0x5C, True),
-    # Numpad operators
-    "multiply": (0x6A, False),
-    "add": (0x6B, False),
-    "subtract": (0x6D, False),
-    "decimal": (0x6E, False),
-    "divide": (0x6F, True),
-    # US OEM punctuation
-    ";": (0xBA, False),
-    "semicolon": (0xBA, False),
-    "=": (0xBB, False),
-    "equal": (0xBB, False),
-    ",": (0xBC, False),
-    "comma": (0xBC, False),
-    "-": (0xBD, False),
-    "minus": (0xBD, False),
-    ".": (0xBE, False),
-    "period": (0xBE, False),
-    "/": (0xBF, False),
-    "slash": (0xBF, False),
-    "`": (0xC0, False),
-    "backquote": (0xC0, False),
-    "[": (0xDB, False),
-    "bracketleft": (0xDB, False),
-    "\\": (0xDC, False),
-    "backslash": (0xDC, False),
-    "]": (0xDD, False),
-    "bracketright": (0xDD, False),
-    "'": (0xDE, False),
-    "quote": (0xDE, False),
-}
-
-# Set of VKs that should default to extended=True if supplied as raw integer
-EXTENDED_VKS = frozenset({0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0xA3, 0xA5})
-
-_ACTIVE_CLOUD_BACKEND: Optional["CloudBackend"] = None
-
-
-def normalize_backend_name(name: Optional[str]) -> str:
-    """Normalize backend CLI/env names, mapping cloud_web/cloudweb/cloud-web -> cloud."""
-    raw = (name or "pc").strip().lower()
-    if raw in ("cloud", "cloud_web", "cloudweb", "cloud-web", "cloudshell"):
-        return "cloud"
-    if raw == "pc":
-        return raw
-    raise ValueError(f"Unsupported backend {name!r}. Expected one of: pc, cloud (aliases: cloud_web, cloudweb).")
+_WPARAM_MASK = (1 << (ctypes.sizeof(ctypes.c_size_t) * 8)) - 1
+_POST_MESSAGE_W = None
 
 
 def get_active_cloud_backend() -> Optional["CloudBackend"]:
     """Return the process-wide active CloudBackend, or None when running in pc mode."""
-    return _ACTIVE_CLOUD_BACKEND
+    return get_active_backend()  # type: ignore[return-value]
 
 
 def set_active_cloud_backend(backend: Optional["CloudBackend"]) -> None:
     """Set or clear the process-wide active CloudBackend."""
-    global _ACTIVE_CLOUD_BACKEND
-    _ACTIVE_CLOUD_BACKEND = backend
+    set_active_backend(backend)
 
 
 @contextmanager
 def use_cloud_backend(backend: Optional["CloudBackend"]) -> Iterator[Optional["CloudBackend"]]:
     """Temporarily activate a CloudBackend within a context block."""
-    prev = get_active_cloud_backend()
-    set_active_cloud_backend(backend)
-    try:
-        yield backend
-    finally:
-        set_active_cloud_backend(prev)
+    with use_backend(backend) as active:
+        yield active  # type: ignore[misc]
 
 
-def resolve_url(url_or_preset: Optional[str]) -> str:
-    """Resolve a preset name (manjuu, manjuu-alt, 163) or explicit http(s)/file URL."""
-    if url_or_preset is None:
-        return DEFAULT_URL
-    val = str(url_or_preset).strip()
-    if not val:
-        return DEFAULT_URL
-    low = val.lower()
-    if low in URL_PRESETS:
-        return URL_PRESETS[low]
-    if low.startswith(("http://", "https://", "file://")):
-        return val
-    presets_str = ", ".join(sorted(URL_PRESETS.keys()))
-    raise ValueError(f"Unknown cloud URL or preset {url_or_preset!r}. Use http(s)://, file://, or a preset: {presets_str}")
+# Concise aliases wired to azp.backend
+get_cloud_backend = get_active_cloud_backend
+set_cloud_backend = set_active_cloud_backend
 
 
-def find_cloud_exe(explicit_path: Optional[str] = None, repo_root: Optional[str] = None) -> Optional[str]:
-    """Locate `azp-cloud.exe` following the canonical precedence order."""
-    candidates: List[str] = []
-    if explicit_path:
-        candidates.append(explicit_path)
-    env_exe = os.environ.get("AZP_CLOUD_EXE")
-    if env_exe:
-        candidates.append(env_exe)
-
-    root = os.path.abspath(repo_root or ROOT_DIR)
-    for rel in EXE_CANDIDATE_RELPATHS:
-        candidates.append(os.path.join(root, rel))
-
-    for path in candidates:
-        expanded = os.path.abspath(os.path.expanduser(path))
-        if os.path.isfile(expanded):
-            return expanded
-    return None
-
-
-def make_lparam(x: int, y: int) -> int:
-    """Pack signed 16-bit (x, y) into a Win32 LPARAM (`MAKELPARAM`)."""
-    return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
-
-
-def unpack_lparam(lparam: int) -> Tuple[int, int]:
-    """Unpack Win32 LPARAM into signed 16-bit (x, y) coordinates."""
-    x = lparam & 0xFFFF
-    y = (lparam >> 16) & 0xFFFF
-    if x >= 0x8000:
-        x -= 0x10000
-    if y >= 0x8000:
-        y -= 0x10000
-    return x, y
-
-
-def make_wheel_wparam(delta: int, buttons: int = 0) -> int:
-    """Pack wheel delta (high 16-bit signed) and button state (low 16-bit) into WPARAM."""
-    return ((int(delta) & 0xFFFF) << 16) | (int(buttons) & 0xFFFF)
-
-
-def make_key_lparam(extended: bool = False, key_up: bool = False, repeat_count: int = 1) -> int:
-    """Construct Win32 WM_KEYDOWN / WM_KEYUP lParam with bit 24 set for extended keys."""
-    lp = max(1, int(repeat_count)) & 0xFFFF
-    if extended:
-        lp |= KF_EXTENDED_LPARAM_BIT
-    if key_up:
-        lp |= KF_KEYUP_LPARAM_BITS
-    return lp
-
-
-def resolve_vk(key: Union[str, int]) -> Tuple[int, bool]:
-    """Resolve key name or raw VK int to `(vk_code, is_extended)`."""
-    if isinstance(key, int):
-        vk = int(key)
-        if not (0 <= vk <= 0xFF):
-            raise ValueError(f"VK code out of range: {vk}")
-        return vk, (vk in EXTENDED_VKS)
-    k = str(key).strip().lower()
-    if k in KEY_NAME_TO_VK:
-        return KEY_NAME_TO_VK[k]
-    raise ValueError(f"Unsupported key for CloudShell: {key!r}")
-
-
-def encode_utf16_units(text: str) -> List[int]:
-    """Encode a Python string into UTF-16 code units (including surrogate pairs) for `WM_CHAR`."""
-    if not text:
-        return []
-    raw = text.encode("utf-16-le")
-    count = len(raw) // 2
-    return list(struct.unpack(f"<{count}H", raw))
-
-
-def batch_relative_deltas(
-    dx: int,
-    dy: int = 0,
-    max_step: int = DEFAULT_MAX_REL_STEP,
-    steps: Optional[int] = None,
-) -> List[Tuple[int, int]]:
-    """Split `(dx, dy)` into integer micro-steps with `|sx|, |sy| <= max_step` and exact sum."""
-    dx_i = int(round(dx))
-    dy_i = int(round(dy))
-    if dx_i == 0 and dy_i == 0:
-        return []
-    cap = max(1, int(max_step))
-    min_steps = max(1, math.ceil(abs(dx_i) / cap), math.ceil(abs(dy_i) / cap))
-    n_steps = max(min_steps, int(steps) if steps is not None else min_steps)
-
-    out: List[Tuple[int, int]] = []
-    sent_x = 0
-    sent_y = 0
-    for i in range(1, n_steps + 1):
-        target_x = int(round(dx_i * i / n_steps))
-        target_y = int(round(dy_i * i / n_steps))
-        sx = target_x - sent_x
-        sy = target_y - sent_y
-        # Guarantee strict clamp even under rounding edge cases
-        sx = max(-cap, min(cap, sx))
-        sy = max(-cap, min(cap, sy))
-        if sx != 0 or sy != 0:
-            out.append((sx, sy))
-            sent_x += sx
-            sent_y += sy
-
-    # Flush any residual (should be 0, safeguarded for extreme rounding cases)
-    rem_x = dx_i - sent_x
-    rem_y = dy_i - sent_y
-    while rem_x != 0 or rem_y != 0:
-        sx = max(-cap, min(cap, rem_x))
-        sy = max(-cap, min(cap, rem_y))
-        out.append((sx, sy))
-        rem_x -= sx
-        rem_y -= sy
-    return out
-
-
-def _env_bool(name: str, default: bool = False) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-def _env_int(name: str, default: Optional[int]) -> Optional[int]:
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return int(raw.strip())
-
-
-def _env_float(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return float(raw.strip())
-
-
-@dataclass
-class CloudConfig:
-    """Configuration for launching and controlling `azp-cloud.exe`."""
-
-    exe: Optional[str] = None
-    url: str = DEFAULT_URL
-    width: int = DEFAULT_WIDTH
-    height: int = DEFAULT_HEIGHT
-    title: str = DEFAULT_TITLE
-    window_class: str = WINDOW_CLASS
-    user_data_dir: Optional[str] = None
-    log_file: Optional[str] = None
-    inject: Tuple[str, ...] = field(default_factory=tuple)
-    devtools: bool = False
-    debug_port: Optional[int] = None
-    disable_webgl2: bool = False
-    auto_launch: bool = False
-    camera_px_per_deg: float = DEFAULT_CAMERA_PX_PER_DEG
-    camera_scale: float = 1.0
-    max_rel_step: int = DEFAULT_MAX_REL_STEP
-    rel_step_delay: float = DEFAULT_REL_STEP_DELAY
-    repo_root: str = ROOT_DIR
-
-    def __post_init__(self) -> None:
-        self.url = resolve_url(self.url)
-        self.width = max(320, int(self.width))
-        self.height = max(180, int(self.height))
-        self.title = str(self.title or DEFAULT_TITLE)
-        self.window_class = str(self.window_class or WINDOW_CLASS)
-        if not self.user_data_dir:
-            self.user_data_dir = os.path.join(self.repo_root, "cache", "cloud-shell", "WebView2")
-        if not self.log_file:
-            self.log_file = os.path.join(self.repo_root, "cache", "cloud-shell", "cloud-shell.log")
-        self.inject = tuple(str(p) for p in self.inject if p)
-
-    @classmethod
-    def from_env(cls, **overrides) -> "CloudConfig":
-        """Build a CloudConfig populated from `AZP_CLOUD_*` env vars with explicit overrides."""
-        base: Dict[str, object] = {
-            "exe": os.environ.get("AZP_CLOUD_EXE") or None,
-            "url": os.environ.get("AZP_CLOUD_URL") or DEFAULT_URL,
-            "width": _env_int("AZP_CLOUD_WIDTH", DEFAULT_WIDTH) or DEFAULT_WIDTH,
-            "height": _env_int("AZP_CLOUD_HEIGHT", DEFAULT_HEIGHT) or DEFAULT_HEIGHT,
-            "title": os.environ.get("AZP_CLOUD_TITLE") or DEFAULT_TITLE,
-            "user_data_dir": os.environ.get("AZP_CLOUD_USER_DATA") or None,
-            "log_file": os.environ.get("AZP_CLOUD_LOG_FILE") or None,
-            "devtools": _env_bool("AZP_CLOUD_DEVTOOLS", False),
-            "debug_port": _env_int("AZP_CLOUD_DEBUG_PORT", None),
-            "disable_webgl2": _env_bool("AZP_CLOUD_DISABLE_WEBGL2", False),
-            "auto_launch": _env_bool("AZP_CLOUD_AUTO_LAUNCH", False),
-            "camera_scale": _env_float("AZP_CLOUD_CAMERA_SCALE", 1.0),
-        }
-        for k, v in overrides.items():
-            if v is not None:
-                base[k] = v
-        return cls(**base)  # type: ignore[arg-type]
-
-    def resolve_exe(self) -> Optional[str]:
-        return find_cloud_exe(explicit_path=self.exe, repo_root=self.repo_root)
-
-    def build_cli_args(self, exe_path: Optional[str] = None) -> List[str]:
-        """Construct the exact command-line invocation for `azp-cloud.exe`."""
-        exe = exe_path or self.resolve_exe() or "azp-cloud.exe"
-        args: List[str] = [
-            exe,
-            "--url",
-            self.url,
-            "--width",
-            str(self.width),
-            "--height",
-            str(self.height),
-            "--title",
-            self.title,
-            "--user-data-dir",
-            os.path.abspath(str(self.user_data_dir)),
-            "--log-file",
-            os.path.abspath(str(self.log_file)),
-        ]
-        for script_path in self.inject:
-            args.extend(["--inject", os.path.abspath(script_path)])
-        if self.devtools:
-            args.append("--devtools")
-        if self.debug_port is not None:
-            args.extend(["--debug-port", str(int(self.debug_port))])
-        if self.disable_webgl2:
-            args.append("--disable-webgl2")
-        return args
+def _get_post_message_w():
+    """One-time signature initialization for `user32.PostMessageW` (outside hot path)."""
+    global _POST_MESSAGE_W
+    if _POST_MESSAGE_W is None:
+        fn = ctypes.windll.user32.PostMessageW
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        fn.restype = ctypes.c_int
+        _POST_MESSAGE_W = fn
+    return _POST_MESSAGE_W
 
 
 def _default_post_message(hwnd: int, msg: int, wparam: int, lparam: int) -> bool:
-    user32 = ctypes.windll.user32
-    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-    user32.PostMessageW.restype = ctypes.c_int
+    post_message_w = _get_post_message_w()
     # Mask to pointer-width unsigned / signed safely
-    wp = int(wparam) & ((1 << (ctypes.sizeof(ctypes.c_size_t) * 8)) - 1)
+    wp = int(wparam) & _WPARAM_MASK
     lp = ctypes.c_ssize_t(int(lparam)).value
-    return bool(user32.PostMessageW(ctypes.c_void_p(int(hwnd)), int(msg), wp, lp))
+    return bool(post_message_w(ctypes.c_void_p(int(hwnd)), int(msg), wp, lp))
 
 
 def _default_terminate_pid(pid: int) -> bool:
-    PROCESS_TERMINATE = 0x0001
-    h = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+    process_terminate = 0x0001
+    h = ctypes.windll.kernel32.OpenProcess(process_terminate, False, int(pid))
     if not h:
         return False
     try:
@@ -484,6 +150,8 @@ def _default_terminate_pid(pid: int) -> bool:
 
 class CloudBackend:
     """Zero-focus-hijack backend controlling the built-in `azp-cloud.exe` WebView2 shell."""
+
+    is_cloud: bool = True
 
     def __init__(
         self,
@@ -688,42 +356,16 @@ class CloudBackend:
         else:
             img = capture_background(gw=gw, scale=1.0, save_path=None, use_active_backend=False)
 
-        ox, oy = 0, 0
-        if roi is not None:
-            rx1, ry1, rx2, ry2 = roi
-            if logical_roi or rx2 > img.width or ry2 > img.height:
-                sx = img.width / float(LOGICAL_WIDTH)
-                sy = img.height / float(LOGICAL_HEIGHT)
-                rx1 = int(round(rx1 * sx))
-                ry1 = int(round(ry1 * sy))
-                rx2 = int(round(rx2 * sx))
-                ry2 = int(round(ry2 * sy))
-            rx1 = max(0, min(img.width, int(rx1)))
-            ry1 = max(0, min(img.height, int(ry1)))
-            rx2 = max(rx1 + 1, min(img.width, int(rx2)))
-            ry2 = max(ry1 + 1, min(img.height, int(ry2)))
-            ox, oy = rx1, ry1
-            img = img.crop((rx1, ry1, rx2, ry2))
-
-        if grid:
-            draw = ImageDraw.Draw(img)
-            iw, ih = img.size
-            for gx in range(0, iw, grid_step):
-                draw.line([(gx, 0), (gx, ih)], fill=(255, 255, 0), width=1)
-                draw.text((gx + 3, 4), str(ox + gx), fill=(255, 255, 0))
-            for gy in range(0, ih, grid_step):
-                draw.line([(0, gy), (iw, gy)], fill=(255, 255, 0), width=1)
-                draw.text((4, gy + 3), str(oy + gy), fill=(255, 255, 0))
-
-        if scale != 1.0:
-            nw = max(1, int(round(img.width * scale)))
-            nh = max(1, int(round(img.height * scale)))
-            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
-
-        if save_path:
-            os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
-            img.save(save_path)
-        return img
+        return postprocess_capture(
+            img,
+            roi=roi,
+            scale=scale,
+            grid=grid,
+            grid_step=grid_step,
+            save_path=save_path,
+            logical_roi=logical_roi,
+            logical_size=(LOGICAL_WIDTH, LOGICAL_HEIGHT),
+        )
 
     def screencap(
         self,
@@ -778,19 +420,10 @@ class CloudBackend:
         cx, cy = self._resolve_client_xy(x, y, gw=gw, normalized=normalized)
         b = button.lower().strip()
 
-        btn_specs = {
-            "left": (WM_LBUTTONDOWN, WM_LBUTTONUP, MK_LBUTTON, 0),
-            "right": (WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON, 0),
-            "middle": (WM_MBUTTONDOWN, WM_MBUTTONUP, MK_MBUTTON, 0),
-            "x1": (WM_XBUTTONDOWN, WM_XBUTTONUP, MK_XBUTTON1, XBUTTON1),
-            "back": (WM_XBUTTONDOWN, WM_XBUTTONUP, MK_XBUTTON1, XBUTTON1),
-            "x2": (WM_XBUTTONDOWN, WM_XBUTTONUP, MK_XBUTTON2, XBUTTON2),
-            "forward": (WM_XBUTTONDOWN, WM_XBUTTONUP, MK_XBUTTON2, XBUTTON2),
-        }
-        if b not in btn_specs:
+        if b not in MOUSE_BUTTON_SPECS:
             raise ValueError(f"Unsupported mouse button: {button!r}")
 
-        msg_down, msg_up, mk_flag, xbtn_hi = btn_specs[b]
+        msg_down, msg_up, mk_flag, xbtn_hi = MOUSE_BUTTON_SPECS[b]
         if down:
             self._held_buttons |= mk_flag
             msg = msg_down
@@ -1082,3 +715,71 @@ class CloudBackend:
         except RuntimeError:
             pass
         return out
+
+
+__all__ = [
+    "CREATE_BREAKAWAY_FROM_JOB",
+    "CREATE_NEW_PROCESS_GROUP",
+    "CloudBackend",
+    "CloudConfig",
+    "DEFAULT_CAMERA_PX_PER_DEG",
+    "DEFAULT_HEIGHT",
+    "DEFAULT_MAX_REL_STEP",
+    "DEFAULT_REL_STEP_DELAY",
+    "DEFAULT_TITLE",
+    "DEFAULT_URL",
+    "DEFAULT_URL_PRESET",
+    "DEFAULT_WIDTH",
+    "DETACHED_PROCESS",
+    "EXE_CANDIDATE_RELPATHS",
+    "EXTENDED_VKS",
+    "KEY_NAME_TO_VK",
+    "KF_EXTENDED_LPARAM_BIT",
+    "KF_KEYUP_LPARAM_BITS",
+    "LOGICAL_HEIGHT",
+    "LOGICAL_WIDTH",
+    "MK_CONTROL",
+    "MK_LBUTTON",
+    "MK_MBUTTON",
+    "MK_RBUTTON",
+    "MK_SHIFT",
+    "MK_XBUTTON1",
+    "MK_XBUTTON2",
+    "MOUSE_BUTTON_SPECS",
+    "ROOT_DIR",
+    "URL_PRESETS",
+    "WHEEL_DELTA",
+    "WINDOW_CLASS",
+    "WM_CHAR",
+    "WM_CLOSE",
+    "WM_KEYDOWN",
+    "WM_KEYUP",
+    "WM_LBUTTONDOWN",
+    "WM_LBUTTONUP",
+    "WM_MBUTTONDOWN",
+    "WM_MBUTTONUP",
+    "WM_MOUSEHWHEEL",
+    "WM_MOUSEMOVE",
+    "WM_MOUSEWHEEL",
+    "WM_RBUTTONDOWN",
+    "WM_RBUTTONUP",
+    "WM_XBUTTONDOWN",
+    "WM_XBUTTONUP",
+    "XBUTTON1",
+    "XBUTTON2",
+    "batch_relative_deltas",
+    "encode_utf16_units",
+    "find_cloud_exe",
+    "get_active_cloud_backend",
+    "get_cloud_backend",
+    "make_key_lparam",
+    "make_lparam",
+    "make_wheel_wparam",
+    "normalize_backend_name",
+    "resolve_url",
+    "resolve_vk",
+    "set_active_cloud_backend",
+    "set_cloud_backend",
+    "unpack_lparam",
+    "use_cloud_backend",
+]

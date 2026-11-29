@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import ctypes
-import struct
-import sys
 import time
 from ctypes import wintypes
 from typing import Iterable, Optional
 
+from .backend import get_active_backend
+from .cloud_protocol import encode_utf16_units
 from .win import GameWindow, find_game_window
 
 user32 = ctypes.windll.user32
@@ -96,10 +96,8 @@ class INPUT(ctypes.Structure):
 
 
 def _active_cloud():
-    mod = sys.modules.get("azp.cloud")
-    if mod is None:
-        return None
-    return mod.get_active_cloud_backend()
+    """Compatibility helper returning the active pluggable backend, or None in PC mode."""
+    return get_active_backend()
 
 
 def _send_input(*inputs: INPUT) -> int:
@@ -180,10 +178,9 @@ def type_text(text: str, char_delay: float = 0.005) -> None:
     if cloud_backend is not None:
         cloud_backend.type_text(text, char_delay=char_delay)
         return
-    if not text:
+    units = encode_utf16_units(text)
+    if not units:
         return
-    raw = text.encode("utf-16-le")
-    units = struct.unpack(f"<{len(raw) // 2}H", raw)
     for idx, unit in enumerate(units):
         down = INPUT(type=INPUT_KEYBOARD)
         down.u.ki = KEYBDINPUT(wVk=0, wScan=unit, dwFlags=KEYEVENTF_UNICODE, time=0, dwExtraInfo=0)

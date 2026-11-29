@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import ctypes
-import os
-import sys
 import time
 from dataclasses import dataclass
 from typing import Optional, Tuple
@@ -12,7 +10,10 @@ import win32con
 import win32gui
 import win32process
 import win32ui
-from PIL import Image, ImageDraw, ImageGrab
+from PIL import Image, ImageGrab
+
+from .backend import get_active_backend
+from .vision import postprocess_capture
 
 # Ensure physical pixel coordinates match real display coordinates under DPI scaling.
 try:
@@ -50,13 +51,6 @@ class GameWindow:
         return sx, sy
 
 
-def _active_cloud_backend():
-    mod = sys.modules.get("azp.cloud")
-    if mod is None:
-        return None
-    return mod.get_active_cloud_backend()
-
-
 def find_game_window(
     title_substr: str = "AzurPromilia",
     class_name: str = "UnityWndClass",
@@ -64,9 +58,9 @@ def find_game_window(
     use_active_backend: bool = True,
 ) -> GameWindow:
     if use_active_backend and title_substr == "AzurPromilia" and class_name == "UnityWndClass":
-        cloud_backend = _active_cloud_backend()
-        if cloud_backend is not None:
-            return cloud_backend.find_window()
+        active_backend = get_active_backend()
+        if active_backend is not None:
+            return active_backend.find_window()
     matches = []
     iconic_matches = []
 
@@ -124,9 +118,9 @@ def is_admin() -> bool:
 
 def check_input_privilege(gw: Optional[GameWindow] = None) -> dict:
     """Check whether current process can send input events to the game window (UIPI check)."""
-    cloud_backend = _active_cloud_backend()
-    if cloud_backend is not None:
-        gw = gw or cloud_backend.find_window()
+    active_backend = get_active_backend()
+    if active_backend is not None:
+        gw = gw or active_backend.find_window()
         return {
             "self_admin": is_admin(),
             "can_send_input": True,
@@ -177,9 +171,9 @@ def capture_background(
 ) -> Image.Image:
     """Capture AzurPromilia even when covered by other windows via PrintWindow(PW_RENDERFULLCONTENT=2)."""
     if use_active_backend:
-        cloud_backend = _active_cloud_backend()
-        if cloud_backend is not None:
-            return cloud_backend.capture(scale=scale, save_path=save_path, gw=gw)
+        active_backend = get_active_backend()
+        if active_backend is not None:
+            return active_backend.capture(scale=scale, save_path=save_path, gw=gw)
     gw = gw or find_game_window()
     wl, wt, wr, wb = gw.window_rect
     ww, wh = wr - wl, wb - wt
@@ -202,24 +196,19 @@ def capture_background(
         win32gui.ReleaseDC(gw.hwnd, hwnd_dc)
         win32gui.DeleteObject(bmp.GetHandle())
 
-    if scale != 1.0:
-        img = img.resize((max(1, int(round(img.width * scale))), max(1, int(round(img.height * scale)))), Image.Resampling.BILINEAR)
-    if save_path:
-        os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
-        img.save(save_path)
-    return img
+    return postprocess_capture(img, scale=scale, save_path=save_path)
 
 
 def focus_game(gw: Optional[GameWindow] = None, wait: float = 0.2) -> GameWindow:
-    cloud_backend = _active_cloud_backend()
-    if cloud_backend is not None:
+    active_backend = get_active_backend()
+    if active_backend is not None:
         # CloudShell accepts PostMessageW + PrintWindow in background — never steal desktop focus!
-        gw = gw or cloud_backend.find_window()
+        gw = gw or active_backend.find_window()
         try:
             if win32gui.IsIconic(gw.hwnd) or gw.width < 100 or gw.height < 100:
                 win32gui.ShowWindow(gw.hwnd, win32con.SW_SHOWNOACTIVATE)
                 time.sleep(0.25)
-                gw = cloud_backend.find_window()
+                gw = active_backend.find_window()
         except Exception:
             pass
         return gw
@@ -248,9 +237,9 @@ def capture_client(
     grid_step: int = 160,
     save_path: Optional[str] = None,
 ) -> Image.Image:
-    cloud_backend = _active_cloud_backend()
-    if cloud_backend is not None:
-        return cloud_backend.capture(
+    active_backend = get_active_backend()
+    if active_backend is not None:
+        return active_backend.capture(
             roi=roi,
             scale=scale,
             grid=grid,
@@ -259,32 +248,22 @@ def capture_client(
             gw=gw,
         )
     gw = gw or find_game_window()
-    l, t, r, b = gw.client_rect
+    left, top, right, bottom = gw.client_rect
     if roi is not None:
         rx1, ry1, rx2, ry2 = roi
-        bbox = (l + rx1, t + ry1, l + rx2, t + ry2)
+        bbox = (left + rx1, top + ry1, left + rx2, top + ry2)
+        grid_origin = (rx1, ry1)
     else:
-        bbox = (l, t, r, b)
+        bbox = (left, top, right, bottom)
+        grid_origin = (0, 0)
     img = ImageGrab.grab(bbox=bbox, all_screens=True)
 
-    if grid:
-        draw = ImageDraw.Draw(img)
-        w, h = img.size
-        ox = roi[0] if roi else 0
-        oy = roi[1] if roi else 0
-        for x in range(0, w, grid_step):
-            draw.line([(x, 0), (x, h)], fill=(255, 255, 0), width=1)
-            draw.text((x + 3, 4), str(ox + x), fill=(255, 255, 0))
-        for y in range(0, h, grid_step):
-            draw.line([(0, y), (w, y)], fill=(255, 255, 0), width=1)
-            draw.text((4, y + 3), str(oy + y), fill=(255, 255, 0))
-
-    if scale != 1.0:
-        nw = max(1, int(round(img.width * scale)))
-        nh = max(1, int(round(img.height * scale)))
-        img = img.resize((nw, nh), Image.Resampling.BILINEAR)
-
-    if save_path:
-        os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
-        img.save(save_path)
-    return img
+    return postprocess_capture(
+        img,
+        roi=None,
+        scale=scale,
+        grid=grid,
+        grid_step=grid_step,
+        save_path=save_path,
+        grid_origin=grid_origin,
+    )
