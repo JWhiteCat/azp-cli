@@ -10,6 +10,18 @@ venv/
 
 # Runtime screenshots (keep UID-masked offline test fixtures)
 snaps/*
+!snaps/fixtures/
+snaps/fixtures/*
+!snaps/fixtures/crystal_chest_dropdown.jpg
+!snaps/fixtures/crystal_chest_triple.jpg
+!snaps/fixtures/crystal_daily_i.jpg
+!snaps/fixtures/crystal_daily_ii.jpg
+!snaps/fixtures/crystal_prepare_i.jpg
+!snaps/fixtures/crystal_prepare_ii.jpg
+!snaps/fixtures/esc_menu.jpg
+!snaps/fixtures/loading_screen.jpg
+!snaps/fixtures/open_world.jpg
+!snaps/fixtures/world_map.jpg
 !snaps/lake_puz2.png
 !snaps/xinya_arrived.png
 !snaps/back_world.png

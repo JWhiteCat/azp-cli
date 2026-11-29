@@ -3,6 +3,9 @@
 Run using the isolated Python 3.12 training environment:
     .venv-train\\Scripts\\python.exe scripts/train_yolo.py
 
+On macOS, the same script supports Apple Silicon training:
+    .venv-train/bin/python scripts/train_yolo.py --device mps
+
 Outputs:
     - models/azp_yolo.onnx          (fixed 1x3x640x640 NCHW float32 [0..1] -> [1, 4+10, N])
     - models/azp_yolo_metrics.json  (mAP50, mAP50-95, precision, recall, per-class AP, ONNX info)
@@ -23,7 +26,6 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -239,6 +241,8 @@ def render_val_predictions(
     iou_thres: float = 0.45,
 ) -> Dict[str, object]:
     """Run zero-PyTorch ONNXRuntime inference on all val images and save visual overlays."""
+    import onnxruntime as ort
+
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.jpg"):
         old.unlink()
@@ -356,6 +360,8 @@ def render_val_predictions(
 
 def verify_onnx_compatibility(onnx_path: Path, expected_classes: Sequence[str], imgsz: int) -> Dict[str, object]:
     """Verify ONNXRuntime load, input/output shapes, and class metadata compatibility with azp/detector.py."""
+    import onnxruntime as ort
+
     session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     inp = session.get_inputs()[0]
     out = session.get_outputs()[0]
@@ -415,7 +421,7 @@ def main() -> int:
     parser.add_argument("--patience", type=int, default=20, help="Early stopping patience")
     parser.add_argument("--close-mosaic", type=int, default=10, help="Disable mosaic for final N epochs")
     parser.add_argument("--workers", type=int, default=4, help="DataLoader workers")
-    parser.add_argument("--device", type=str, default="cpu", help="Training device (default: cpu)")
+    parser.add_argument("--device", type=str, default="cpu", help="Training device: cpu, mps (Apple Silicon), or CUDA index")
     parser.add_argument("--seed", type=int, default=42, help="Random seed")
     parser.add_argument("--cache", action=argparse.BooleanOptionalAction, default=True, help="Cache images in RAM")
     parser.add_argument("--project", type=Path, default=DEFAULT_RUNS_DIR, help="Ultralytics output project dir")
@@ -427,7 +433,7 @@ def main() -> int:
     parser.add_argument("--pred-conf", type=float, default=0.25, help="Confidence threshold for val overlay rendering")
     parser.add_argument("--skip-train", type=Path, default=None, help="Skip training and export/evaluate existing best.pt")
     parser.add_argument("--verify-azp-bench", action="store_true", help="Run main Python `azp.py yolo-bench` after export")
-    parser.add_argument("--bench-python", type=str, default="python", help="Main Python executable for yolo-bench")
+    parser.add_argument("--bench-python", type=str, default=sys.executable if sys.platform == "darwin" else "python", help="Main Python executable for yolo-bench")
     parser.add_argument("--bench-frame", type=Path, default=None, help="Optional frame passed to `azp.py yolo-bench`")
     args = parser.parse_args()
 
@@ -581,7 +587,7 @@ def main() -> int:
     azp_bench_out: Optional[Dict[str, object]] = None
     if args.verify_azp_bench:
         bench_py = args.bench_python
-        if bench_py == "python":
+        if os.name == "nt" and bench_py == "python":
             # Avoid Windows CreateProcess resolving "python" to the current .venv-train interpreter
             cur_dir = Path(sys.executable).resolve().parent
             for p_dir in os.environ.get("PATH", "").split(os.pathsep):

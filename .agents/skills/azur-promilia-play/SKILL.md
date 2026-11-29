@@ -1,8 +1,8 @@
 ---
 name: azur-promilia-play
 description: >-
-  Guides the agent to autonomously play and explore the running Windows PC game
-  Azur Promilia (蓝色星原：旅谣 / AzurPromilia.exe), collect open-world rewards
+  Guides the agent to autonomously play and explore Azur Promilia on Windows PC
+  (蓝色星原：旅谣 / AzurPromilia.exe) or macOS Chrome cloud gaming, collect open-world rewards
   (chests, Kibo puzzles, Star Melodies, Star Vein teleporters, exploration
   challenges, daily/event rewards), and distill new reusable operations into the
   AZP (`azp.py`) CLI toolkit. Use whenever the user asks to play, explore,
@@ -13,6 +13,8 @@ description: >-
 # Azur Promilia (蓝色星原) Open-World Play & Automation Runbook
 
 Use the existing Python CLI (`azp.py` in the AZP project root) to observe, navigate, fight, solve puzzles/minigames, claim rewards, and continuously expand reusable automation.
+
+On macOS, load [the macOS runbook](references/macos.md) before starting the game or sending input. The numbered platform and gameplay runbook below targets Windows.
 
 ## 1. Execution Environment & Preflight Gates
 

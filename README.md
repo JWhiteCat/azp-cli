@@ -2,6 +2,10 @@
 
 针对 1920×1080 窗口化 PC 客户端（`AzurPromilia.exe`）、**内置原生 WebView2 云游戏容器（`azp-cloud.exe`，免下载完整客户端、纯后台零抢占前台）** 及 **MuMu 模拟器 12 / NX（v5/v6）** 实测沉淀的可复用 Python CLI 与脚本库（纯标准库 + `pywin32` / `PIL` / `numpy` / `scipy` + 轻量 `opencv` / `onnxruntime` / `rapidocr-onnxruntime`，内置 100Hz Win32 `BitBlt` 视觉追踪、`PrintWindow` 后台截屏、`PostMessageW -> WebView2 CDP` 后台键鼠与 3D 相对视角驱动、`WH_KEYBOARD_LL`/`WH_MOUSE_LL` 物理输入让权监测、`ViGEmBus` 虚拟 Xbox 手柄驱动、**3D 自由飞行与安全迫降（`fly-bearing` / `land`）+ 闭环 POI 自动清扫（`hunt-pois`）**、**2.5D 大地图代价网格 + A\* 寻路 + 在线障碍记忆**、**模板匹配 + RapidOCR 语义感知与异常复苏**、**可选零 PyTorch ONNX YOLO 3D 目标检测插件**，以及参考 MAA / maa-cli 实现的 **MuMu `external_renderer_ipc.dll` 截图增强 + 触控增强**）。
 
+## macOS 云游戏入口
+
+macOS 上的 `python azp.py` 会自动使用 `azp_macos/`，通过专用 Chrome 和 CDP 后台操作《云·蓝色星原》。专用浏览器保存自己的游戏登录，支持重连、宽屏坐标、截图、探索和 `farm-crystal` 清体力。安装和运行方法见 [macOS 使用指南](docs/macos.md)。
+
 ## 模块结构
 
 - [azp.py](azp.py)：统一命令行入口（支持 `--backend pc|mumu|cloud` 及别名 `cloud_web`/`cloudweb`，`AZP_BACKEND`/`AZP_CLOUD_*`/`AZP_MUMU_*` 环境变量，内置 `cloud launch/status/close/build` 生命周期管理）

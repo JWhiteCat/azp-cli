@@ -8,6 +8,11 @@ import subprocess
 import sys
 import time
 
+# The native Windows backends import Win32 at module load time.
+if __name__ == "__main__" and sys.platform == "darwin":
+    from azp_macos.cli import main as macos_main
+    raise SystemExit(macos_main())
+
 from PIL import Image
 
 from azp import actions, bg_play, cloud, coop, detector, gamepad, input_ctl as ctl, minigames, mumu, nav, navmesh, ocr_tpl, vision
