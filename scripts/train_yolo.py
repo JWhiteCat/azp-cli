@@ -14,7 +14,6 @@ Outputs:
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import shutil
@@ -24,24 +23,19 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
-# Must stay 100% identical to azp.detector.DEFAULT_CLASSES
-DEFAULT_CLASSES: Tuple[str, ...] = (
-    "chest",         # 0
-    "chest_locked",  # 1
-    "star_melody",   # 2
-    "wumi",          # 3
-    "ore_stone",     # 4
-    "kibo_egg",      # 5
-    "puzzle_prop",   # 6
-    "race_ring",     # 7
-    "cabbage_seed",  # 8
-    "enemy_wild",    # 9
+from azp.detector_yolo import (  # noqa: E402
+    DEFAULT_CLASSES,
+    _nms_numpy as _nms_numpy,
+    _parse_onnx_names,
+    decode_yolo_output,
+    letterbox_image,
 )
 
 DEFAULT_DATA_YAML = ROOT_DIR / "yolo_dataset" / "data.yaml"
@@ -110,63 +104,7 @@ def _load_gt_boxes(label_path: Path, width: int, height: int) -> List[Tuple[int,
     return out
 
 
-def _parse_onnx_names(meta_map: Dict[str, str]) -> List[str]:
-    if "names" in meta_map:
-        raw = meta_map["names"]
-        try:
-            parsed = ast.literal_eval(raw)
-            if isinstance(parsed, dict):
-                return [str(parsed[k]) for k in sorted(parsed.keys(), key=int)]
-            if isinstance(parsed, (list, tuple)):
-                return [str(x) for x in parsed]
-        except Exception:
-            pass
-    return list(DEFAULT_CLASSES)
-
-
-def _letterbox_image(
-    rgb: np.ndarray,
-    new_shape: Tuple[int, int] = (640, 640),
-    pad_color: Tuple[int, int, int] = (114, 114, 114),
-) -> Tuple[np.ndarray, float, Tuple[float, float]]:
-    """Exact match to azp.detector.letterbox_image (NCHW float32 [0..1])."""
-    h, w = rgb.shape[:2]
-    nh, nw = int(new_shape[0]), int(new_shape[1])
-    scale = min(nw / float(w), nh / float(h))
-    rw, rh = int(round(w * scale)), int(round(h * scale))
-    pad_x = (nw - rw) * 0.5
-    pad_y = (nh - rh) * 0.5
-    resized = cv2.resize(rgb, (rw, rh), interpolation=cv2.INTER_LINEAR)
-    canvas = np.full((nh, nw, 3), pad_color, dtype=np.uint8)
-    left, top = int(round(pad_x - 0.1)), int(round(pad_y - 0.1))
-    canvas[top : top + rh, left : left + rw] = resized
-    blob = canvas.astype(np.float32) / 255.0
-    blob = np.transpose(blob, (2, 0, 1))[None, ...]
-    return np.ascontiguousarray(blob), scale, (float(left), float(top))
-
-
-def _nms_numpy(boxes: np.ndarray, scores: np.ndarray, iou_thres: float) -> List[int]:
-    if len(boxes) == 0:
-        return []
-    x1, y1, x2, y2 = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
-    areas = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
-    order = scores.argsort()[::-1]
-    keep: List[int] = []
-    while order.size > 0:
-        i = int(order[0])
-        keep.append(i)
-        if order.size == 1:
-            break
-        rest = order[1:]
-        xx1 = np.maximum(x1[i], x1[rest])
-        yy1 = np.maximum(y1[i], y1[rest])
-        xx2 = np.minimum(x2[i], x2[rest])
-        yy2 = np.minimum(y2[i], y2[rest])
-        inter = np.maximum(0.0, xx2 - xx1) * np.maximum(0.0, yy2 - yy1)
-        union = areas[i] + areas[rest] - inter + 1e-6
-        iou = inter / union
-        order = rest[iou <= iou_thres]
-    return keep
+_letterbox_image = letterbox_image
 
 
 def _decode_yolo_output(
@@ -178,59 +116,28 @@ def _decode_yolo_output(
     conf_thres: float = 0.25,
     iou_thres: float = 0.45,
 ) -> List[Dict[str, object]]:
-    """Exact match to azp.detector.decode_yolo_output for [1, 4+C, N] Ultralytics ONNX."""
-    arr = np.asarray(raw, dtype=np.float32)
-    if arr.ndim == 3:
-        arr = arr[0]
-    if arr.ndim != 2 or arr.size == 0:
-        return []
-    oh, ow = orig_hw
-    px, py = pad_xy
-    n_cls = len(class_names)
-    valid_feats = (4 + n_cls, 5 + n_cls, 84, 85)
-    preds = arr.T if (arr.shape[0] in valid_feats and (arr.shape[1] not in valid_feats or arr.shape[1] > arr.shape[0])) else arr
-    if preds.shape[1] < 5:
-        return []
-    cls_scores = preds[:, 4:]
-    cls_ids = np.argmax(cls_scores, axis=1)
-    scores = cls_scores[np.arange(len(preds)), cls_ids]
-    keep_mask = scores >= conf_thres
-    if not np.any(keep_mask):
-        return []
-    sel = preds[keep_mask]
-    cls_ids = cls_ids[keep_mask]
-    scores = scores[keep_mask]
-    cx = (sel[:, 0] - px) / scale
-    cy = (sel[:, 1] - py) / scale
-    bw = sel[:, 2] / scale
-    bh = sel[:, 3] / scale
-    x1 = np.clip(cx - bw * 0.5, 0.0, float(ow))
-    y1 = np.clip(cy - bh * 0.5, 0.0, float(oh))
-    x2 = np.clip(cx + bw * 0.5, 0.0, float(ow))
-    y2 = np.clip(cy + bh * 0.5, 0.0, float(oh))
-    boxes = np.stack([x1, y1, x2, y2], axis=1)
-    dets: List[Dict[str, object]] = []
-    for cid in np.unique(cls_ids):
-        c_idx = np.where(cls_ids == cid)[0]
-        c_boxes = boxes[c_idx]
-        c_scores = scores[c_idx]
-        kept = _nms_numpy(c_boxes, c_scores, iou_thres=iou_thres)
-        lbl = class_names[int(cid)] if 0 <= int(cid) < n_cls else f"cls_{int(cid)}"
-        for ki in kept:
-            b = c_boxes[ki]
-            dets.append(
-                {
-                    "cls_id": int(cid),
-                    "label": lbl,
-                    "score": round(float(c_scores[ki]), 3),
-                    "x1": round(float(b[0]), 1),
-                    "y1": round(float(b[1]), 1),
-                    "x2": round(float(b[2]), 1),
-                    "y2": round(float(b[3]), 1),
-                }
-            )
-    dets.sort(key=lambda d: float(d["score"]), reverse=True)
-    return dets
+    """Decode ONNX YOLO raw output via shared azp.detector_yolo into QC JSON dict rows."""
+    dets = decode_yolo_output(
+        raw,
+        orig_hw=orig_hw,
+        scale=scale,
+        pad_xy=pad_xy,
+        class_names=class_names,
+        conf_thres=conf_thres,
+        iou_thres=iou_thres,
+    )
+    return [
+        {
+            "cls_id": int(d.cls_id),
+            "label": d.label,
+            "score": round(float(d.score), 3),
+            "x1": round(float(d.x1), 1),
+            "y1": round(float(d.y1), 1),
+            "x2": round(float(d.x2), 1),
+            "y2": round(float(d.y2), 1),
+        }
+        for d in dets
+    ]
 
 
 def render_val_predictions(
