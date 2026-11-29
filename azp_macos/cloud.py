@@ -14,7 +14,7 @@ from .bridge import BRIDGE_PROTOCOL_VERSION, BridgeClient, url_within_base
 from .cdp_ws import CDPError
 
 URL_PRESETS = {
-    "manjuu": "https://azurpromilia.manjuu.com/cloudgame/play",
+    "manjuu": "https://azurpromilia.manjuu.com/cloudgame",
     "manjuu-alt": "https://azurpromilia.manjuu.com/cloud/",
     "163": "https://cg.163.com",
     "netease": "https://cg.163.com",
@@ -30,9 +30,9 @@ def normalize_backend_name(name: Optional[str]) -> str:
     normalized = (name or "cloud").strip().lower()
     if normalized in ("cloud", "cloud_web", "cloudweb", "cloud-web", "cloudshell", "web", "chrome"):
         return "cloud"
-    if normalized in ("pc", "mumu"):
+    if normalized == "pc":
         return normalized
-    raise ValueError(f"Unknown backend {name!r}. Choose cloud, pc, or mumu.")
+    raise ValueError(f"Unknown backend {name!r}. Choose cloud or pc.")
 
 
 def resolve_url(url_or_preset: Optional[str]) -> str:
@@ -102,24 +102,33 @@ class CloudBackend:
             raise CDPError("Update the running CDP bridge with python3 azp.py bridge start, then retry cloud launch.")
 
         targets = self.client.targets()
+        page_targets = [target for target in targets if target.get("type") == "page"]
         existing = next(
-            (target for target in targets if target.get("type") == "page" and target.get("url") == self.config.url),
+            (target for target in page_targets if target.get("url") == self.config.url),
             None,
         )
-        # Reuse the already attached game page when launching a preset whose
+        # Prefer the already attached game page when launching a preset whose
         # landing page redirects into the active game session.
         if existing is None and health.get("attached"):
-            current = next((target for target in targets if target.get("targetId") == health.get("target_id")), None)
+            current = next((target for target in page_targets if target.get("targetId") == health.get("target_id")), None)
             if current and url_within_base(current.get("url") or "", self.config.url):
                 existing = current
+        # Also reuse an already-open unattached tab within the configured base URL.
+        if existing is None:
+            existing = next(
+                (target for target in page_targets if url_within_base(target.get("url") or "", self.config.url)),
+                None,
+            )
 
         created = existing is None
+        created_target_id: Optional[str] = None
         if created:
             existing = self.client.cdp(
                 "Target.createTarget",
                 {"url": self.config.url, "background": existing_browser},
                 browser=True,
             )
+            created_target_id = existing["targetId"]
         target_id = existing["targetId"]
         try:
             self._verified_target(target_id, self.config.url, wait_for_navigation=created)
@@ -136,10 +145,9 @@ class CloudBackend:
             }
         except Exception as exc:
             cleanup_errors = []
-            if created:
+            if created_target_id:
                 try:
-                    self._verified_target(target_id, self.config.url)
-                    self.client.cdp("Target.closeTarget", {"targetId": target_id}, browser=True)
+                    self.client.cdp("Target.closeTarget", {"targetId": created_target_id}, browser=True)
                 except CDPError as cleanup_error:
                     cleanup_errors.append(str(cleanup_error))
             previous_id = health.get("target_id")
@@ -163,9 +171,10 @@ class CloudBackend:
             target = self.client.cdp("Target.getTargetInfo", {"targetId": target_id}, browser=True)["targetInfo"]
             if target.get("targetId") != target_id:
                 raise CDPError("Chrome returned a different cloud target.")
-            if url_within_base(target.get("url") or "", configured_url):
+            url = target.get("url") or ""
+            if url_within_base(url, configured_url):
                 return target
-            if target.get("url") != "about:blank" or time.monotonic() >= deadline:
+            if url not in ("", "about:blank") or time.monotonic() >= deadline:
                 raise CDPError("The selected tab is outside the configured cloud URL.")
             time.sleep(0.05)
 

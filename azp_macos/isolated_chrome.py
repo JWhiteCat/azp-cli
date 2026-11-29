@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import http.client
 import json
 import math
@@ -109,15 +108,20 @@ def ensure_browser(*, initial_url: str, browser_app: str = "Google Chrome",
     directory = profile_path(profile_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     deadline = time.monotonic() + timeout
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
     with (directory / "azp-launch.lock").open("a") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as exc:
-                if time.monotonic() >= deadline:
-                    raise CDPError("Another AZP browser launch is still running. Retry shortly.") from exc
-                time.sleep(0.1)
+        if fcntl is not None:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if time.monotonic() >= deadline:
+                        raise CDPError("Another AZP browser launch is still running. Retry shortly.") from exc
+                    time.sleep(0.1)
         existing = find_browser_ws(directory)
         if existing:
             return existing

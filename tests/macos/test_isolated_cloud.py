@@ -90,6 +90,7 @@ def evaluate(connection: CDPConnection, session: str, expression: str):
     return result.get("result", {}).get("value")
 
 
+@unittest.skipUnless(sys.platform != "win32", "POSIX executable wrapper and macOS isolated Chrome integration")
 @unittest.skipUnless(CHROME.is_file(), "Set AZP_TEST_CHROME to a local Chromium executable")
 class IsolatedCloudIntegration(unittest.TestCase):
     def test_dedicated_profile_survives_bridge_and_browser_restarts(self):

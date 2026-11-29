@@ -1,7 +1,6 @@
 """Dedicated browser discovery and startup regression checks without personal Chrome."""
 from __future__ import annotations
 
-import fcntl
 from io import BytesIO
 import json
 import os
@@ -54,10 +53,16 @@ class IsolatedChromeTests(unittest.TestCase):
         home = self.root / "home"
         normal = home / "Library/Application Support/Google/Chrome"
         normal.mkdir(parents=True)
+        candidates = [normal, normal / "Default", home]
         alias = self.root / "link"
-        alias.symlink_to(normal)
+        try:
+            alias.symlink_to(normal)
+            candidates.extend([alias, alias / "Profile 1"])
+        except OSError:
+            if sys.platform != "win32":
+                raise
         with patch.object(isolated_chrome.Path, "home", return_value=home):
-            for candidate in (normal, normal / "Default", home, alias, alias / "Profile 1"):
+            for candidate in candidates:
                 with self.subTest(candidate=candidate):
                     with self.assertRaises(ValueError):
                         isolated_chrome.profile_path(candidate)
@@ -146,7 +151,10 @@ class IsolatedChromeTests(unittest.TestCase):
         process.terminate.assert_called_once_with()
         process.wait.assert_called_once_with(timeout=3.0)
 
+    @unittest.skipUnless(sys.platform != "win32", "POSIX fcntl.flock lock test")
     def test_parallel_launch_wait_is_bounded(self):
+        import fcntl
+
         with (self.profile / "azp-launch.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with patch.object(isolated_chrome.subprocess, "Popen") as launch:

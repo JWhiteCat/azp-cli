@@ -10,17 +10,120 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from azp_macos import cloud, web_win
+from azp_macos.bridge import BRIDGE_PROTOCOL_VERSION, BridgeClient
+from azp_macos.cdp_ws import CDPError
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-
-from azp_macos.bridge import BridgeClient
-
 CHROME = Path(os.environ.get(
     "AZP_TEST_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ))
+
+
+class CloudUnitTests(unittest.TestCase):
+    def test_manjuu_preset_aligned_and_mumu_removed(self) -> None:
+        self.assertEqual(cloud.URL_PRESETS["manjuu"], "https://azurpromilia.manjuu.com/cloudgame")
+        self.assertEqual(cloud.DEFAULT_URL, "https://azurpromilia.manjuu.com/cloudgame")
+        self.assertEqual(cloud.resolve_url("manjuu"), "https://azurpromilia.manjuu.com/cloudgame")
+        self.assertEqual(cloud.normalize_backend_name("cloud_web"), "cloud")
+        self.assertEqual(cloud.normalize_backend_name("pc"), "pc")
+        with self.assertRaises(ValueError) as ctx:
+            cloud.normalize_backend_name("mumu")
+        self.assertNotIn("mumu", str(ctx.exception).lower().replace("'mumu'", ""))
+
+    def test_verified_target_waits_for_empty_and_about_blank_urls(self) -> None:
+        client = Mock()
+        client.cdp.side_effect = [
+            {"targetInfo": {"targetId": "t1", "url": ""}},
+            {"targetInfo": {"targetId": "t1", "url": "about:blank"}},
+            {"targetInfo": {"targetId": "t1", "url": "https://azurpromilia.manjuu.com/cloudgame/play"}},
+        ]
+        backend = cloud.CloudBackend(client=client)
+        with patch.object(cloud.time, "sleep"):
+            info = backend._verified_target("t1", cloud.DEFAULT_URL, wait_for_navigation=True)
+        self.assertEqual(info["url"], "https://azurpromilia.manjuu.com/cloudgame/play")
+        self.assertEqual(client.cdp.call_count, 3)
+
+    def test_verified_target_rejects_external_url_immediately(self) -> None:
+        client = Mock()
+        client.cdp.return_value = {"targetInfo": {"targetId": "t1", "url": "https://evil.example/phish"}}
+        backend = cloud.CloudBackend(client=client)
+        with patch.object(cloud.time, "sleep") as sleep_mock:
+            with self.assertRaisesRegex(CDPError, "outside"):
+                backend._verified_target("t1", cloud.DEFAULT_URL, wait_for_navigation=True)
+        sleep_mock.assert_not_called()
+        self.assertEqual(client.cdp.call_count, 1)
+
+    def test_launch_reuses_already_open_unattached_tab_within_base(self) -> None:
+        client = Mock()
+        initial_health = {
+            "ok": True,
+            "attached": False,
+            "target_id": None,
+            "protocol_version": BRIDGE_PROTOCOL_VERSION,
+        }
+        attached_health = {
+            **initial_health,
+            "attached": True,
+            "target_id": "open-tab",
+            "configured_url": cloud.DEFAULT_URL,
+        }
+        client.health.side_effect = [initial_health, attached_health]
+        client.targets.return_value = [
+            {"type": "page", "targetId": "other", "url": "https://example.com/"},
+            {"type": "page", "targetId": "open-tab", "url": "https://azurpromilia.manjuu.com/cloudgame/play"},
+        ]
+        client.reattach.return_value = attached_health
+        client.cdp.return_value = {
+            "targetInfo": {"targetId": "open-tab", "url": "https://azurpromilia.manjuu.com/cloudgame/play"}
+        }
+        with patch.object(web_win, "resize_chrome_window", return_value={"width": 1280, "height": 720}):
+            result = cloud.CloudBackend(client=client).launch()
+        self.assertFalse(result["created"])
+        self.assertEqual(result["target_id"], "open-tab")
+        self.assertEqual(result["url"], "https://azurpromilia.manjuu.com/cloudgame/play")
+        cdp_methods = [call.args[0] for call in client.cdp.call_args_list]
+        self.assertNotIn("Target.createTarget", cdp_methods)
+        client.reattach.assert_called_once_with(target_id="open-tab", configured_url=cloud.DEFAULT_URL)
+
+    def test_launch_failure_cleanup_closes_created_tab_directly_without_reverify(self) -> None:
+        client = Mock()
+        client.health.return_value = {
+            "ok": True,
+            "attached": False,
+            "target_id": None,
+            "protocol_version": BRIDGE_PROTOCOL_VERSION,
+        }
+        client.targets.return_value = []
+
+        cdp_calls = []
+
+        def fake_cdp(method, params, browser=False):
+            cdp_calls.append((method, params, browser))
+            if method == "Target.createTarget":
+                return {"targetId": "created-tab"}
+            if method == "Target.getTargetInfo":
+                # Redirected outside configured base URL, causing _verified_target to fail.
+                return {"targetInfo": {"targetId": "created-tab", "url": "https://other.example/login"}}
+            if method == "Target.closeTarget":
+                return {"success": True}
+            return {}
+
+        client.cdp.side_effect = fake_cdp
+        with self.assertRaisesRegex(CDPError, "outside the configured cloud URL"):
+            cloud.CloudBackend(client=client).launch()
+
+        self.assertEqual(
+            [m for m, _, _ in cdp_calls],
+            ["Target.createTarget", "Target.getTargetInfo", "Target.closeTarget"],
+        )
+        self.assertEqual(cdp_calls[-1], ("Target.closeTarget", {"targetId": "created-tab"}, True))
 
 
 @unittest.skipUnless(CHROME.is_file(), "Set AZP_TEST_CHROME to a local Chromium executable")

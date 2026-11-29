@@ -1,12 +1,14 @@
-"""Offline regressions for macOS cloud lifecycle, input cleanup, and MuMu ADB."""
+"""Offline regressions for macOS cloud lifecycle, CLI bridge startup, and input cleanup."""
 
 from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import redirect_stderr
+import importlib
+from io import BytesIO, StringIO
 import sys
 import unittest
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,7 +16,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from azp_macos import bridge, cloud, input_ctl, mumu, web_win
+from azp_macos import bridge, cloud, input_ctl, web_win
 from azp_macos.coords import CanvasGeometry
 
 
@@ -249,36 +251,93 @@ class BackendTests(unittest.TestCase):
         self.assertNotIn("quality", params)
         self.assertEqual(params["clip"], {"x": 10, "y": 20, "width": 1280, "height": 720, "scale": 1})
 
-    def test_mumu_maps_reference_coordinates_and_quotes_remote_text(self):
-        with patch.object(mumu, "discover_adb", return_value="/fake/adb"):
-            backend = mumu.MumuBackend(mumu.MumuConfig(address="127.0.0.1:16384"))
-        backend._serial = "127.0.0.1:16384"
-        backend._geometry = CanvasGeometry(1280, 720, 0, 0, 1280, 720)
-        with patch.object(backend, "_run", return_value="") as run:
-            self.assertEqual(backend.tap(960, 540), (640, 360))
-            backend.type_text("hello '$(example)'")
-        text_command = run.call_args.args[0][-1]
-        import shlex
-        self.assertEqual(shlex.split(text_command), ["input", "text", "hello%s'$(example)'"])
-        with self.assertRaises(ValueError):
-            backend.type_text("你好")
+    def test_cli_rejects_non_loopback_bridge_host_in_both_modes(self):
+        cli = importlib.import_module("azp_macos.cli")
+        for browser in ("isolated", "existing"):
+            for bad_host in ("0.0.0.0", "192.168.1.10", "example.com"):
+                args = argparse.Namespace(
+                    backend="cloud", browser=browser, bridge_host=bad_host, bridge_port=19222, cmd="status",
+                )
+                with self.subTest(browser=browser, host=bad_host):
+                    with self.assertRaises(ValueError):
+                        cli._bridge_client(args)
+            for good_host in ("127.0.0.1", "localhost", "::1"):
+                args = argparse.Namespace(
+                    backend="cloud", browser=browser, bridge_host=good_host, bridge_port=19222, cmd="status",
+                )
+                with self.subTest(browser=browser, host=good_host):
+                    client = cli._bridge_client(args)
+                    self.assertIn(good_host, client.base_url)
 
-    def test_mumu_auto_selection_excludes_usb_phones(self):
-        with patch.object(mumu, "discover_adb", return_value="/fake/adb"):
-            backend = mumu.MumuBackend()
-        with patch.object(backend, "_run", return_value="List of devices attached\nUSB123\tdevice product:phone\n") as run:
-            with self.assertRaisesRegex(RuntimeError, "Choose a MuMu device"):
-                backend._device()
-        self.assertEqual(run.call_count, 1)
+    def test_start_bridge_existing_waits_past_10s_and_prints_approval_notice(self):
+        cli = importlib.import_module("azp_macos.cli")
+        args = argparse.Namespace(
+            backend="cloud", browser="existing", bridge_host="127.0.0.1", bridge_port=19222,
+            cloud_url=None, cmd="bridge",
+        )
+        proc = Mock(pid=4321)
+        proc.poll.return_value = None
+        client = Mock()
+        # Initial health fails, then fails past 10s (at t=15s, 60s), then succeeds at t=65s.
+        client.health.side_effect = [
+            bridge.CDPError("not running"),
+            bridge.CDPError("waiting approval"),
+            bridge.CDPError("still waiting"),
+            {"ok": True, "browser_mode": "existing", "pid": 4321, "protocol_version": bridge.BRIDGE_PROTOCOL_VERSION},
+        ]
+        # Monotonic calls: deadline init (0), loop checks (15, 60, 65).
+        times = iter([0.0, 15.0, 60.0, 65.0])
+        stderr = StringIO()
+        with redirect_stderr(stderr), patch.object(cli, "_bridge_client", return_value=client):
+            with patch.object(cli.subprocess, "Popen", return_value=proc), patch.object(cli.time, "sleep"):
+                with patch.object(cli.time, "monotonic", side_effect=lambda: next(times)):
+                    result, fg_proc = cli._start_bridge_locked(args, "cloudgame", 9222, None, False, None)
+        self.assertTrue(result["started"])
+        self.assertIsNone(fg_proc)
+        self.assertIn("approval", stderr.getvalue().lower())
+        proc.terminate.assert_not_called()
 
-    def test_mumu_parser_keeps_upstream_controls(self):
-        parser = argparse.ArgumentParser()
-        subparsers = parser.add_subparsers(dest="cmd")
-        mumu.register_parser(subparsers)
-        args = parser.parse_args(["mumu-tap", "960", "540", "--hold", "0.8", "--repeat", "3", "--raw"])
-        self.assertEqual(args.repeat, 3)
-        self.assertTrue(args.raw)
-        self.assertEqual(args.hold, 0.8)
+    def test_start_bridge_isolated_uses_fast_timeout_and_cleans_up(self):
+        cli = importlib.import_module("azp_macos.cli")
+        args = argparse.Namespace(
+            backend="cloud", browser="isolated", bridge_host="127.0.0.1", bridge_port=19223,
+            cloud_url=None, cmd="bridge",
+        )
+        proc = Mock(pid=9876)
+        proc.poll.return_value = None
+        client = Mock()
+        client.health.side_effect = bridge.CDPError("not running")
+        # Isolated timeout is 15s: deadline init (0.0), one loop pass (5.0), then past timeout (16.0).
+        times = iter([0.0, 5.0, 16.0])
+        with patch.object(cli, "_bridge_client", return_value=client):
+            with patch.object(cli.isolated_chrome, "ensure_browser", return_value="ws://127.0.0.1:9999/devtools/browser/id"):
+                with patch.object(cli.subprocess, "Popen", return_value=proc), patch.object(cli.time, "sleep"):
+                    with patch.object(cli.time, "monotonic", side_effect=lambda: next(times)):
+                        with self.assertRaises(bridge.CDPError):
+                            cli._start_bridge_locked(args, "cloudgame", 9222, None, False, None)
+        proc.terminate.assert_called_once_with()
+
+    def test_start_bridge_foreground_does_not_prematurely_kill_proc(self):
+        cli = importlib.import_module("azp_macos.cli")
+        args = argparse.Namespace(
+            backend="cloud", browser="existing", bridge_host="127.0.0.1", bridge_port=19222,
+            cloud_url=None, cmd="bridge",
+        )
+        proc = Mock(pid=5555)
+        proc.poll.return_value = None
+        client = Mock()
+        client.health.side_effect = bridge.CDPError("waiting approval")
+        # Deadline init (0.0), one check (100.0), then past deadline (301.0) while proc is still alive.
+        times = iter([0.0, 100.0, 301.0])
+        stderr = StringIO()
+        with redirect_stderr(stderr), patch.object(cli, "_bridge_client", return_value=client):
+            with patch.object(cli.subprocess, "Popen", return_value=proc), patch.object(cli.time, "sleep"):
+                with patch.object(cli.time, "monotonic", side_effect=lambda: next(times)):
+                    result, fg_proc = cli._start_bridge_locked(args, "cloudgame", 9222, None, True, None)
+        self.assertIs(fg_proc, proc)
+        self.assertTrue(result["foreground"])
+        self.assertIn("approval", stderr.getvalue().lower())
+        proc.terminate.assert_not_called()
 
 
 if __name__ == "__main__":

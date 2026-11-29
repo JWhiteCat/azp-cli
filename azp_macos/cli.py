@@ -13,6 +13,7 @@ macOS port of JWhiteCat/azp-cli:
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import subprocess
@@ -24,7 +25,7 @@ from typing import Any, Optional
 
 from PIL import Image
 
-from . import actions, cloud, detector, input_ctl, isolated_chrome, minigames, mumu, nav, navmesh, ocr_tpl, vision, web_win
+from . import actions, cloud, detector, input_ctl, isolated_chrome, minigames, nav, navmesh, ocr_tpl, vision, web_win
 from .bridge import (
     BRIDGE_PROTOCOL_VERSION,
     DEFAULT_BRIDGE_HOST,
@@ -35,16 +36,37 @@ from .bridge import (
 )
 from .cdp_ws import CDPError
 
+ISOLATED_BRIDGE_STARTUP_TIMEOUT = 15.0
+EXISTING_BRIDGE_STARTUP_TIMEOUT = 300.0
+
 
 def _out(obj: Any) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _lock_uid() -> int:
+    getuid = getattr(os, "getuid", None)
+    return getuid() if getuid is not None else 0
+
+
+def _bridge_log_dir() -> Path:
+    return Path(tempfile.gettempdir()) if os.name == "nt" else Path("/tmp")
+
+
 def _bridge_client(args: argparse.Namespace) -> BridgeClient:
     if args.backend != "cloud":
         raise ValueError(f"{args.cmd} requires the Chrome cloud backend. Use --backend cloud.")
-    if args.browser == "isolated" and args.bridge_host not in ("127.0.0.1", "localhost"):
-        raise ValueError("专用浏览器的桥接地址必须是本机 127.0.0.1 或 localhost。")
+    if not _is_loopback_host(args.bridge_host):
+        raise ValueError("桥接地址必须是本机回环地址（如 127.0.0.1 或 localhost）。")
     return BridgeClient(host=args.bridge_host, port=args.bridge_port)
 
 
@@ -75,8 +97,6 @@ def _load_frame_or_capture(args: argparse.Namespace) -> Image.Image:
     frame = getattr(args, "frame", None)
     if frame:
         return Image.open(frame).convert("RGB")
-    if args.backend == "mumu":
-        return mumu.capture_frame(args)
     img, _ = web_win.capture_canvas_pil(_client(args))
     return img
 
@@ -105,11 +125,15 @@ def cmd_bridge(args: argparse.Namespace) -> None:
 def _start_bridge(args: argparse.Namespace, url_match: str, chrome_port: int = 9222,
                   ws_url: Optional[str] = None, foreground: bool = False,
                   config: Optional[cloud.CloudConfig] = None) -> dict:
-    import fcntl
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
 
-    lock_path = Path(tempfile.gettempdir()) / f"azp-bridge-start-{os.getuid()}-{args.bridge_port}.lock"
+    lock_path = Path(tempfile.gettempdir()) / f"azp-bridge-start-{_lock_uid()}-{args.bridge_port}.lock"
     with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         result, process = _start_bridge_locked(args, url_match, chrome_port, ws_url, foreground, config)
     # The startup lock covers a ready daemon. A foreground caller can then wait
     # for that daemon without preventing other commands from reusing it.
@@ -168,19 +192,38 @@ def _start_bridge_locked(args: argparse.Namespace, url_match: str, chrome_port: 
     ]
     if ws_url:
         cmd.extend(["--ws-url", ws_url])
+    startup_timeout = (
+        EXISTING_BRIDGE_STARTUP_TIMEOUT if args.browser == "existing" else ISOLATED_BRIDGE_STARTUP_TIMEOUT
+    )
+    if args.browser == "existing":
+        print(
+            f"[azp-bridge] Waiting up to {int(startup_timeout)}s for Chrome remote debugging approval. "
+            "Approve the prompt in Chrome if shown.",
+            file=sys.stderr,
+            flush=True,
+        )
     log_name = "azp_cdp_bridge" if args.bridge_port == EXISTING_BRIDGE_PORT else f"azp_cdp_bridge_{args.bridge_port}"
-    log_path = Path("/tmp") / f"{log_name}.log"
-    with log_path.open("ab") as logf:
+    log_path = _bridge_log_dir() / f"{log_name}.log"
+    if foreground:
         proc = subprocess.Popen(
             cmd,
-            stdout=None if foreground else logf,
-            stderr=None if foreground else logf,
-            start_new_session=not foreground,
+            stdout=None,
+            stderr=None,
+            start_new_session=False,
             cwd=str(Path(__file__).resolve().parents[1]),
         )
-    ready = False
+    else:
+        with log_path.open("ab") as logf:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=logf,
+                stderr=logf,
+                start_new_session=True,
+                cwd=str(Path(__file__).resolve().parents[1]),
+            )
+    keep_proc = False
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + startup_timeout
         while time.monotonic() < deadline:
             time.sleep(0.25)
             try:
@@ -193,12 +236,16 @@ def _start_bridge_locked(args: argparse.Namespace, url_match: str, chrome_port: 
             if h.get("ok") and (ws_url is None or ws_url == h.get("ws_url")):
                 if h.get("pid") != proc.pid:
                     raise CDPError(f"Another process acquired bridge port {args.bridge_port} during startup.")
-                ready = True
+                keep_proc = True
                 return {"started": True, "log": str(log_path), **h}, proc if foreground else None
-        raise CDPError(f"Bridge did not connect. Inspect {log_path}")
+        if foreground and proc.poll() is None:
+            # Never prematurely kill a live foreground daemon; let _start_bridge wait on it.
+            keep_proc = True
+            return {"started": False, "foreground": True, "log": str(log_path)}, proc
+        raise CDPError(f"Bridge did not connect within {int(startup_timeout)}s. Inspect {log_path}")
     finally:
         # Only this caller's child is cleaned up after a failed start.
-        if not ready and proc.poll() is None:
+        if not keep_proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=5)
@@ -243,7 +290,10 @@ def _launch_cloud(args: argparse.Namespace, backend: cloud.CloudBackend) -> dict
 
 
 def cmd_farm_crystal(args: argparse.Namespace) -> int:
-    import fcntl
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
     from .crystal_session import ensure_game, is_official_game_url
     from .crystals import CrystalRun
 
@@ -259,12 +309,13 @@ def cmd_farm_crystal(args: argparse.Namespace) -> int:
             raise CDPError(state.get("setup") or "未能连接云游戏标签页。")
 
     # Serialize runs against the same bridge, including the reward confirmation.
-    lock_path = Path(tempfile.gettempdir()) / f"azp-crystal-{os.getuid()}-{args.bridge_port}.lock"
+    lock_path = Path(tempfile.gettempdir()) / f"azp-crystal-{_lock_uid()}-{args.bridge_port}.lock"
     with lock_path.open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError("这个桥接端口上已有结晶萃取任务在运行。") from exc
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError("这个桥接端口上已有结晶萃取任务在运行。") from exc
         if args.browser == "isolated":
             _start_bridge(args, config.url, config=config)
         else:
@@ -463,7 +514,7 @@ def cmd_find(args: argparse.Namespace) -> None:
 
 def cmd_click_text(args: argparse.Namespace) -> None:
     # Preserve the local click-text TEXT contract for cloud lobby buttons.
-    use_ocr = (args.backend == "mumu" or args.ocr or args.frame or args.roi or args.exact
+    use_ocr = (args.ocr or args.frame or args.roi or args.exact
                or args.index or args.clicks != 1 or args.button != "left"
                or args.min_score != 0.48 or args.hold != 0.05)
     if not use_ocr:
@@ -478,14 +529,9 @@ def cmd_click_text(args: argparse.Namespace) -> None:
     target = result["matches"][args.index]
     x, y = target["center"]
     # OCR boxes are in the stretched 1920x1080 frame, including on wider canvases.
-    if args.backend == "mumu":
-        if args.button != "left":
-            raise ValueError("MuMu supports touch taps. Use --button left.")
-        mumu.tap_reference(args, x, y, clicks=args.clicks, hold=args.hold)
-    else:
-        client = _client(args)
-        for _ in range(args.clicks):
-            input_ctl.click(client, x, y, anchor="stretch", button=args.button, hold=args.hold)
+    client = _client(args)
+    for _ in range(args.clicks):
+        input_ctl.click(client, x, y, anchor="stretch", button=args.button, hold=args.hold)
     _out({"ok": True, "matched": target, "clicked": [x, y]})
 
 
@@ -872,23 +918,18 @@ def cmd_yolo_prelabel(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="azp.py", description="Azur Promilia automation for macOS (Chrome CDP and MuMu ADB)")
+    p = argparse.ArgumentParser(prog="azp.py", description="Azur Promilia automation for macOS (Chrome CDP)")
     p.add_argument("--bridge-host", default=DEFAULT_BRIDGE_HOST)
     p.add_argument("--bridge-port", type=int, help="Local bridge port (isolated: 19223, existing: 19222)")
     p.add_argument("--browser", choices=("isolated", "existing"), default=os.environ.get("AZP_BROWSER", "isolated"),
                    help="Use AZP's dedicated Chrome profile (default) or attach to your existing browser")
-    p.add_argument("--backend", type=cloud.normalize_backend_name, choices=["cloud", "mumu", "pc"],
+    p.add_argument("--backend", type=cloud.normalize_backend_name, choices=["cloud", "pc"],
                    default=os.environ.get("AZP_BACKEND", "cloud"),
-                   help="cloud (default, also cloud_web/cloudweb) or mumu (ADB). pc requires Windows.")
+                   help="cloud (default, also cloud_web/cloudweb). pc requires Windows.")
     p.add_argument("--cloud-url", help="Cloud URL or preset (manjuu, manjuu-alt, 163)")
     p.add_argument("--cloud-width", type=int, help="Cloud viewport width on launch")
     p.add_argument("--cloud-height", type=int, help="Cloud viewport height on launch")
-    p.add_argument("--mumu-adb", default=os.environ.get("AZP_MUMU_ADB"), help="Path to adb")
-    p.add_argument("--mumu-address", "--mumu-addr", dest="mumu_addr", default=os.environ.get("AZP_MUMU_ADDRESS") or os.environ.get("AZP_MUMU_ADDR"),
-                   help="MuMu adb serial or host:port from the emulator settings")
-    p.add_argument("--mumu-package", "--mumu-pkg", default=os.environ.get("AZP_MUMU_PACKAGE") or os.environ.get("AZP_MUMU_PKG", "com.manjuu.promilia"))
     sub = p.add_subparsers(dest="cmd", required=True)
-    mumu.register_parser(sub)
     sp = sub.add_parser("cloud", help="Manage the game tab in macOS Chrome")
     lifecycle = sp.add_subparsers(dest="cloud_cmd", required=True)
     launch = lifecycle.add_parser("launch", help="Open or attach the game and set the viewport")
@@ -994,7 +1035,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--sec", type=float, default=1.0)
     sp.set_defaults(func=cmd_hold)
 
-    sp = sub.add_parser("type", help="Type text into active backend (Unicode text in Chrome, ADB text input on MuMu)")
+    sp = sub.add_parser("type", help="Type text into Chrome cloud game (Unicode supported)")
     sp.add_argument("text")
     sp.add_argument("--char-delay", type=float, default=0.005)
     sp.set_defaults(func=cmd_type)
@@ -1375,12 +1416,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.bridge_port is None:
             args.bridge_port = DEFAULT_BRIDGE_PORT if args.browser == "isolated" else EXISTING_BRIDGE_PORT
         if args.backend == "pc":
-            raise CDPError("The native PC client requires Windows. On macOS use --backend cloud or --backend mumu.")
+            raise CDPError("The native PC client requires Windows. On macOS use --backend cloud.")
         if getattr(args, "clicks", 1) < 1:
             raise ValueError("--clicks must be at least 1")
-        if args.backend != "mumu" or not mumu.handle_shared_command(args):
-            return args.func(args) or 0
-        return 0
+        return args.func(args) or 0
     except CDPError as exc:
         _out({"ok": False, "error": str(exc)})
         return 2
