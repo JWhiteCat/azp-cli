@@ -1,0 +1,39 @@
+name: CloudShell Build
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "CloudShell/**"
+      - ".github/workflows/cloudshell.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "CloudShell/**"
+      - ".github/workflows/cloudshell.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudshell-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-cloudshell:
+    name: Build CloudShell (Windows C++20)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build azp-cloud.exe
+        run: python CloudShell/build.py
+      - name: Verify standalone binary output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "CloudShell/dist/azp-cloud.exe")) {
+            throw "CloudShell/dist/azp-cloud.exe was not generated"
+          }
+          Get-Item "CloudShell/dist/azp-cloud.exe" | Select-Object Name, Length, LastWriteTime

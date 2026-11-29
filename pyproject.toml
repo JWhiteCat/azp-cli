@@ -1,0 +1,24 @@
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    ".venv-train",
+    "venv",
+    "__pycache__",
+    "CloudShell/build",
+    "CloudShell/dist",
+    "cache",
+    "nav_cache",
+    "runs",
+    "yolo_dataset",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Entry and test scripts adjust sys.path before importing local modules
+"tests/**/*.py" = ["E402"]
+"azp.py" = ["E402"]

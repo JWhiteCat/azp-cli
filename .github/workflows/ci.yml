@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ruff
+        run: python -m pip install --upgrade pip ruff
+      - name: Run Ruff check
+        run: ruff check .
+
+  test-windows:
+    name: Windows Offline Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pywin32 numpy "Pillow>=9.1" opencv-python-headless onnxruntime rapidocr-onnxruntime
+      - name: Run offline vision, nav, and coop tests
+        run: python tests/test_offline.py
+      - name: Run CloudShell protocol and backend tests
+        run: python tests/test_cloud.py
+      - name: Run 2.5D navmesh tests
+        run: python tests/test_navmesh.py
+
+  test-macos:
+    name: macOS Offline & Unit Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-macos.txt onnxruntime rapidocr-onnxruntime
+      - name: Run macOS offline regressions
+        run: python tests/macos/test_offline.py
+      - name: Run macOS navmesh regressions
+        run: python tests/macos/test_navmesh.py
+      - name: Run macOS unittest suite
+        run: python -m unittest discover -s tests/macos -v
