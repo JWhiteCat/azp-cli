@@ -1,7 +1,7 @@
 """Verify automatic CDP reconnect and profile persistence with disposable Chrome processes."""
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from azp_macos.bridge import BridgeClient
+from azp_macos.bridge import BridgeClient, BridgeHTTPServer
 from azp_macos.cdp_ws import CDPConnection, CDPError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,7 +98,7 @@ class IsolatedCloudIntegration(unittest.TestCase):
             root = Path(directory)
             other_profile = root / "other-profile"
             dedicated_profile = root / "azp-profile"
-            server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+            server = BridgeHTTPServer(("127.0.0.1", 0), FixtureHandler)
             server_thread = threading.Thread(target=server.serve_forever, daemon=True)
             server_thread.start()
             url = f"http://127.0.0.1:{server.server_port}/game"

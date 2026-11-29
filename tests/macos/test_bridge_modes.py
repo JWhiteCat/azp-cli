@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from contextlib import ExitStack, redirect_stdout
 import http.client
-from http.server import ThreadingHTTPServer
 from io import StringIO
 import json
 import os
@@ -207,7 +206,7 @@ class BridgeSecurityTests(unittest.TestCase):
         handler_cls = bridge.make_bridge_handler(
             self.state, self.token, server_ref=self.server_ref, max_body_bytes=256,
         )
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+        self.httpd = bridge.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         self.server_ref[0] = self.httpd
         self.port = self.httpd.server_port
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
@@ -389,6 +388,15 @@ class BridgeSecurityTests(unittest.TestCase):
             client.health()
         bridge._write_token_file(self.token_file, self.token)
         self.assertTrue(client.health()["ok"])
+
+    def test_bridge_http_server_bind_skips_reverse_dns(self):
+        with patch.object(socket, "getfqdn", side_effect=AssertionError("reverse DNS must not run")):
+            srv = bridge.BridgeHTTPServer(("127.0.0.1", 0), bridge.make_bridge_handler(self.state, self.token))
+            try:
+                self.assertEqual(srv.server_name, "127.0.0.1")
+                self.assertGreater(srv.server_port, 0)
+            finally:
+                srv.server_close()
 
 
 class _FakeConcurrentCDP:

@@ -7,11 +7,12 @@ import json
 import os
 import secrets
 import signal
+import socketserver
 import sys
 import threading
 import time
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _StdlibThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Type
 
@@ -402,6 +403,21 @@ class BridgeState:
                 "held_keys": list(self._pressed_keys),
                 "held_buttons": list(self._pressed_buttons),
             }
+
+
+class BridgeHTTPServer(_StdlibThreadingHTTPServer):
+    """Loopback ThreadingHTTPServer that avoids blocking reverse-DNS lookups in server_bind()."""
+
+    allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
+
+
+ThreadingHTTPServer = BridgeHTTPServer
 
 
 class _HTTPRequestError(Exception):

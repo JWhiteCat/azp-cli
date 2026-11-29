@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import signal
 import urllib.request
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from .bridge_auth import (
@@ -32,7 +31,9 @@ from .bridge_client import BridgeClient
 from .bridge_server import (
     CDP_MODIFIERS,
     CHROME_DEVTOOLS_PORT_PATHS,
+    BridgeHTTPServer,
     BridgeState,
+    ThreadingHTTPServer,
     _build_chrome_devtools_port_paths,
     _DEFAULT_DEVTOOLS_PATHS,
     _HTTPRequestError,
@@ -48,6 +49,7 @@ __all__ = [
     "BRIDGE_TOKEN_ENV",
     "BRIDGE_TOKEN_HEADER",
     "BridgeClient",
+    "BridgeHTTPServer",
     "BridgeState",
     "CDPConnection",
     "CDPError",
