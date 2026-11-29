@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from azp_macos import navmesh
+from azp_macos import navmesh  # noqa: E402
 
 
 def _make_blank_costmap(

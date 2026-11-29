@@ -19,7 +19,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from azp_macos import coords, detector, input_ctl, minigames, nav, navmesh, ocr_tpl, vision
+from azp_macos import coords, detector, input_ctl, minigames, nav, navmesh, ocr_tpl, vision  # noqa: E402
 
 FIXTURES = ROOT / "snaps" / "fixtures"
 
