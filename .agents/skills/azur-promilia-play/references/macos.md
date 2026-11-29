@@ -7,5 +7,3 @@
 3. 用户要求消耗现有体力刷角色经验时，运行 `farm-crystal`。结束后检查 `stamina_spent`、`stamina_after` 和结算次数。若 `unverified_claim` 有内容，先观察游戏结算与余额，再决定恢复步骤。
 4. 探索前用 `pois` 读取方向和未完成目标，`scan360` 侦察周围。`goto-bearing` 地面前进，`fly-bearing` 使用默认 T 坐骑，`land` 确认下降。使用游戏中已解锁的飞行坐骑。共享电脑上用 `coop-explore --idle-sec 15` 或 `hunt-pois --idle-sec 15` 根据真实输入空闲时间让权。
 5. 点击以 1920×1080 为逻辑坐标，HUD 通过 `azp_macos/coords.py` 的锚点映射到实际画布。`--raw` 接收画布像素。小游戏采集可用 `capture_roi_np`。新增回归截图先处理 UID 和昵称，再运行 `tests/macos/` 的相应测试。
-
-MuMu for Mac 通过 `mumu-list`、`mumu-snap`、`mumu-tap` 和 `mumu-swipe` 检查连接与单指触控。先依据模拟器截图核对移动端布局。

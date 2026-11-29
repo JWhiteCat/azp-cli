@@ -19,7 +19,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
 from PIL import Image, ImageDraw
 
@@ -192,13 +192,13 @@ def normalize_backend_name(name: Optional[str]) -> str:
     raw = (name or "pc").strip().lower()
     if raw in ("cloud", "cloud_web", "cloudweb", "cloud-web", "cloudshell"):
         return "cloud"
-    if raw in ("pc", "mumu"):
+    if raw == "pc":
         return raw
-    raise ValueError(f"Unsupported backend {name!r}. Expected one of: pc, mumu, cloud (aliases: cloud_web, cloudweb).")
+    raise ValueError(f"Unsupported backend {name!r}. Expected one of: pc, cloud (aliases: cloud_web, cloudweb).")
 
 
 def get_active_cloud_backend() -> Optional["CloudBackend"]:
-    """Return the process-wide active CloudBackend, or None when running in pc/mumu mode."""
+    """Return the process-wide active CloudBackend, or None when running in pc mode."""
     return _ACTIVE_CLOUD_BACKEND
 
 
@@ -734,7 +734,7 @@ class CloudBackend:
         save_path: Optional[str] = None,
         gw: Optional[GameWindow] = None,
     ) -> Image.Image:
-        """Alias for `capture()` mirroring `MumuExtras.screencap()`."""
+        """Alias for `capture()`."""
         return self.capture(roi=roi, scale=scale, grid=grid, grid_step=grid_step, save_path=save_path, gw=gw)
 
     # ---- Background PostMessageW Input ----
@@ -846,7 +846,7 @@ class CloudBackend:
         normalized: bool = False,
         gw: Optional[GameWindow] = None,
     ) -> bool:
-        """Tap helper matching `MumuExtras.tap`."""
+        """Tap helper aliasing left-button `click()`."""
         return self.click(x, y, button="left", clicks=repeat, hold=hold, interval=interval, normalized=normalized, gw=gw)
 
     def drag(
@@ -895,7 +895,7 @@ class CloudBackend:
         steps: int = 18,
         gw: Optional[GameWindow] = None,
     ) -> bool:
-        """Alias for `drag()` matching `MumuExtras.swipe`."""
+        """Alias for `drag()`."""
         return self.drag(x1, y1, x2, y2, duration=duration, steps=steps, gw=gw)
 
     def scroll(
@@ -1009,7 +1009,7 @@ class CloudBackend:
         interval: float = 0.10,
         gw: Optional[GameWindow] = None,
     ) -> bool:
-        """Alias for `key_press()` matching `MumuExtras.press_key`."""
+        """Alias for `key_press()`."""
         return self.key_press(key, hold=hold, repeat=repeat, interval=interval, after=0.0, gw=gw)
 
     def hold_keys(self, keys: Iterable[Union[str, int]], duration: float, gw: Optional[GameWindow] = None) -> bool:
@@ -1044,7 +1044,7 @@ class CloudBackend:
         return ok
 
     def input_text(self, text: str, gw: Optional[GameWindow] = None) -> bool:
-        """Alias for `type_text()` matching `MumuExtras.input_text`."""
+        """Alias for `type_text()`."""
         return self.type_text(text, gw=gw)
 
     def info(self) -> Dict[str, object]:

@@ -198,10 +198,10 @@ class CrystalCommandTests(unittest.TestCase):
         client.shutdown.assert_not_called()
         game.assert_not_called()
 
-    def test_mumu_cannot_dispatch_desktop_reward_clicks(self):
+    def test_pc_backend_cannot_dispatch_desktop_reward_clicks_on_macos(self):
         output = StringIO()
         with redirect_stdout(output), patch("azp_macos.crystal_session.ensure_game") as ensure_game:
-            code = self.cli.main(["--backend", "mumu", "farm-crystal"])
+            code = self.cli.main(["--backend", "pc", "farm-crystal"])
         self.assertNotEqual(code, 0)
         self.assertFalse(json.loads(output.getvalue())["ok"])
         ensure_game.assert_not_called()

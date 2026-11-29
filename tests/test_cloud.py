@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from azp import cloud, input_ctl as ctl, minigames, win
+from azp import cloud, input_ctl as ctl, minigames, win  # noqa: E402
 
 
 def _load_azp_cli():
@@ -68,17 +68,17 @@ def _test_url_presets() -> None:
 
 def _test_backend_aliases() -> None:
     assert cloud.normalize_backend_name("pc") == "pc"
-    assert cloud.normalize_backend_name("mumu") == "mumu"
     assert cloud.normalize_backend_name("cloud") == "cloud"
     assert cloud.normalize_backend_name("cloud_web") == "cloud"
     assert cloud.normalize_backend_name("cloudweb") == "cloud"
     assert cloud.normalize_backend_name("cloud-web") == "cloud"
     assert cloud.normalize_backend_name("CLOUD_WEB") == "cloud"
-    try:
-        cloud.normalize_backend_name("invalid_backend")
-        raise AssertionError("Expected ValueError for invalid backend")
-    except ValueError:
-        pass
+    for bad in ("invalid_backend", "mumu"):
+        try:
+            cloud.normalize_backend_name(bad)
+            raise AssertionError(f"Expected ValueError for invalid backend {bad!r}")
+        except ValueError:
+            pass
 
 
 def _test_exe_discovery_and_cli_args() -> None:
@@ -182,7 +182,7 @@ def _test_utf16_wm_char() -> None:
     posted: List[Tuple[int, int, int, int]] = []
     gw = _make_fake_gw()
     cb = cloud.CloudBackend(
-        _post_message_fn=lambda h, m, w, l: (posted.append((h, m, w, l)) or True),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
         _find_window_fn=lambda: gw,
         _sleep_fn=lambda _: None,
     )
@@ -205,7 +205,7 @@ def _test_relative_camera_batching_and_protocol() -> None:
     posted: List[Tuple[int, int, int, int]] = []
     gw = _make_fake_gw(width=1280, height=720)
     cb = cloud.CloudBackend(
-        _post_message_fn=lambda h, m, w, l: (posted.append((h, m, w, l)) or True),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
         _find_window_fn=lambda: gw,
         _sleep_fn=lambda _: None,
     )
@@ -228,7 +228,7 @@ def _test_coord_scaling_and_mouse_messages() -> None:
     posted: List[Tuple[int, int, int, int]] = []
     gw = _make_fake_gw(width=1280, height=720, origin_x=200, origin_y=100)
     cb = cloud.CloudBackend(
-        _post_message_fn=lambda h, m, w, l: (posted.append((h, m, w, l)) or True),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
         _find_window_fn=lambda: gw,
         _sleep_fn=lambda _: None,
     )
@@ -279,7 +279,7 @@ def _test_active_backend_dispatch_and_capture() -> None:
     synthetic = Image.new("RGB", (1280, 720), (40, 90, 160))
 
     cb = cloud.CloudBackend(
-        _post_message_fn=lambda h, m, w, l: (posted.append((h, m, w, l)) or True),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
         _find_window_fn=lambda: gw,
         _capture_fn=lambda _gw: synthetic.copy(),
         _sleep_fn=lambda _: None,
@@ -334,8 +334,8 @@ def _test_close_lifecycle() -> None:
             return gw
         raise RuntimeError("window gone")
 
-    def _post(h, m, w, l):
-        posted.append((h, m, w, l))
+    def _post(h, m, w, lp):
+        posted.append((h, m, w, lp))
         if m == cloud.WM_CLOSE:
             state["alive"] = False
         return True

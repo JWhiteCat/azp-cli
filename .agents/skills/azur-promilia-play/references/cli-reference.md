@@ -1,6 +1,6 @@
 # AZP CLI Command Reference (`azp.py`)
 
-Run all live-window, CloudShell, or MuMu IPC commands inside `windows-mcp` `PowerShell` from the AZP project root (pass `timeout: 115` for multi-step loops). Global backend options: `--backend pc|mumu|cloud`, `--cloud-url <preset|url>`, `--cloud-width 1280`, `--cloud-height 720`, `--mumu-path <dir>`, `--mumu-index <n>`, `--mumu-addr <addr>`, `--mumu-pkg <pkg>` (or env `AZP_BACKEND`, `AZP_CLOUD_*`, `AZP_MUMU_*`).
+Run all live-window or CloudShell commands inside `windows-mcp` `PowerShell` from the AZP project root (pass `timeout: 115` for multi-step loops). Global backend options: `--backend pc|cloud`, `--cloud-url <preset|url>`, `--cloud-width 1280`, `--cloud-height 720` (or env `AZP_BACKEND`, `AZP_CLOUD_*`).
 
 ## AZP CloudShell Backend (`--backend cloud`, Pure Background Zero-Focus-Hijack)
 | Command | Module | Purpose |
@@ -10,19 +10,6 @@ Run all live-window, CloudShell, or MuMu IPC commands inside `windows-mcp` `Powe
 | `python azp.py cloud status` | `cloud`, `vision` | Inspect CloudShell HWND, `PrintWindow` latency (~20–25ms @ 720p, ~40–55ms @ 1080p), HUD, Home Ranch, minimap, and `red_dots` |
 | `python azp.py cloud close` | `cloud` | Gracefully close CloudShell window while preserving login cookies |
 | `python azp.py --backend cloud <status\|snap\|click\|drag\|key\|run\|turn\|pois\|goto-bearing\|fly-bearing\|land\|hunt-pois\|solve-cabbage\|solve-zuzanka\|claim-*\|...>` | `cloud` | Route any AZP subcommand purely in background via `PrintWindow` + `PostMessageW -> WebView2 CDP` (`1920×1080` logical coords auto-scaled to actual 720p/1080p client size; note `--backend pc` requires `1920×1080`) |
-
-## MuMu Emulator Backend (Zero-Focus-Hijack 截图增强 & 触控增强)
-| Command | Module | Purpose |
-| --- | --- | --- |
-| `python azp.py mumu-list` | `mumu` | Discover MuMu root, version (`>= 6.3.2.0` input gate), IPC DLL path, and all instances (`MuMuManager info -v all`) |
-| `python azp.py mumu-status` | `mumu`, `vision` | Inspect MuMu IPC capture/touch enhancements, `display_id`, latency, HUD, Home Ranch, and minimap |
-| `python azp.py mumu-test [--frames 5] [--out <path>]` | `mumu` | Benchmark MuMu IPC `nemu_capture_display` latency and verify multi-touch/key/text enhancement support |
-| `python azp.py mumu-snap --out <path> [--grid] [--roi ...] [--scale 1.0]` | `mumu` | Pure-background MuMu IPC screenshot (~14ms, works covered/minimized) |
-| `python azp.py mumu-tap <x> <y> [--hold 0.035] [--repeat 1] [--contact 0]` | `mumu` | Pure-background MuMu IPC multi-finger touch tap (`contact` 0-based → `finger_id` 1-based) |
-| `python azp.py mumu-swipe <x1> <y1> <x2> <y2> [--duration 0.30] [--contact 0]` | `mumu` | Pure-background MuMu IPC smoothstep-interpolated swipe (always lifts finger in `finally`) |
-| `python azp.py mumu-key <key> [--hold 0.05] [--repeat 1]` | `mumu` | Pure-background MuMu IPC Linux key press (`esc/back/space/w/...` or Android KeyEvent code) |
-| `python azp.py mumu-text <text>` | `mumu` | Pure-background MuMu IPC text input (`nemu_input_text`) |
-| `python azp.py --backend mumu <status\|snap\|bg-snap\|click\|drag\|key\|move\|turn\|dismiss\|pois>` | `mumu` | Route standard AZP subcommands transparently through MuMu IPC |
 
 ## Inspection & Reconnaissance
 | Command | Module | Purpose |
@@ -104,4 +91,4 @@ Run all live-window, CloudShell, or MuMu IPC commands inside `windows-mcp` `Powe
 ```powershell
 python tests/test_offline.py && python tests/test_cloud.py && python tests/test_navmesh.py
 ```
-Validates `vision.py` (HUD, top-center World Boss HP bar, loading, `[F]` pill, `Q` glow, confirm dialog, UID masking), `nav.py` (PC & CloudShell 720p minimap heading/POI clustering), `detector.py` (night-sky-proof & 720p cabbage `R`-sonar CV), `ocr_tpl.py` (`photo_spot` & anomalies), `cloud.py` (`--backend cloud`), `navmesh.py` (EDT clearance, No-Go zones, `push_through`), and `coop.py`/`mumu.py` without touching the desktop.
+Validates `vision.py` (HUD, top-center World Boss HP bar, loading, `[F]` pill, `Q` glow, confirm dialog, UID masking), `nav.py` (PC & CloudShell 720p minimap heading/POI clustering), `detector.py` (night-sky-proof & 720p cabbage `R`-sonar CV), `ocr_tpl.py` (`photo_spot` & anomalies), `cloud.py` (`--backend cloud`), `navmesh.py` (EDT clearance, No-Go zones, `push_through`), and `coop.py` without touching the desktop.

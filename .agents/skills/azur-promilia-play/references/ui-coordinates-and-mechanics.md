@@ -118,11 +118,3 @@ Empirically verified on Windows 11 with elevated `AzurPromilia.exe` (`UnityWndCl
 | `ViGEmBus` Virtual Xbox 360 (`gamepad.py`) | ✅ Switches to Xbox UI | ❌ Ignored (`mm_diff=0.25`) | Game mutes XInput when unfocused. |
 | Idle-Aware Cooperative (`coop-explore`) | ✅ Yields in ~30ms via `PhysicalInputMonitor` | ✅ Waits until physically idle | Uses read-only `WH_KEYBOARD_LL`/`WH_MOUSE_LL` (`INJECTED` flag filter) to distinguish physical user input from our own `SendInput`. |
 | AZP CloudShell (`--backend cloud`, `azp/cloud.py`) | ✅ Works (~20–35ms `PrintWindow` + CDP) | ✅ Works (zero focus hijack, no Admin!) | Native C++20 WebView2 container (`1280×720`, `unadjustedMovement` raw input matching PC `~6.0 px/deg` yaw). Live-verified for full exploration, `hunt-pois`, `fly-bearing`, `寻觅潜影`, `solve-cabbage`, and reward claiming while desktop stays completely untouched. |
-| MuMu IPC (`external_renderer_ipc.dll`, `azp/mumu.py`) | ✅ Works (~14ms cap + multi-touch) | ✅ Works (zero focus hijack!) | Tested on MuMu 6.8.8.0 (`>= 6.3.2.0`), Android 15 (`com.manjuu.promilia`, `display_id` bound per package). Note: entering world on Android emulator may trigger ACE emulator safety warning (`ACE安全风险提示`). |
-
-## 7. MuMu Android 1920×1080 Mobile Layout Reference (`azp/mumu.py`)
-
-- **Title Screen `开始旅程`**: `(960, 825)`
-- **Left Virtual Joystick / Walk Toggle**: `(298, 795)` (radius `135px`)
-- **Minimap Center**: `(200, 175)`; Home exit door `[H]`: `(316, 270)`
-- **Right Combat Cluster**: Normal Attack `(1555, 810)`, Jump `(1600, 595)`, Dodge/Sprint `(1535, 985)`, Secondary/Guard `(1750, 795)`, Recall Kibo `(1815, 965)`, Lock-on `(1245, 790)`.

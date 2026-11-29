@@ -48,10 +48,6 @@ Always follow these four hard platform rules before sending any input:
    - Uses `PrintWindow` (~20–55ms/frame) + `PostMessageW -> WebView2 CDP` (`unadjustedMovement` raw input pointer lock): runs **100% in background without stealing desktop focus or Administrator/UIPI elevation**, even when covered by user windows.
    - Manage lifecycle with `python azp.py cloud build|launch|status|close` and route any AZP subcommand via `python azp.py --backend cloud ...` (still run via `windows-mcp` `PowerShell` so `EnumWindows` sees the user desktop).
    - CloudShell `1280×720` H.264 stream adaptations are built into `azp/nav.py` (low-res minimap white POI threshold `192` + `sat < 42`, golden-arrow chroma-shift `B < 178`, `unadjustedMovement` yaw matching PC `~6.0 px/deg` with CloudShell settle timing), `azp/ocr_tpl.py` (tight `[F]` pill OCR fallback), and `azp/detector.py` (night-sky-proof 720p `R`-sonar cabbage badge CV).
-6. **MuMu Emulator Backend (Zero-Focus-Hijack IPC 截图增强 & 触控增强)**:
-   - When targeting MuMu Player 12 / NX (`com.manjuu.promilia`), use `azp.py mumu-*` commands or pass `--backend mumu` (optionally `--mumu-index <n>`, `--mumu-addr <host:port|emulator-xxxx>`, or `--mumu-path <dir>`).
-   - `azp/mumu.py` automatically discovers the MuMu install root, enumerates instances via `MuMuManager.exe info -v all`, binds `nemu_get_display_id` to `com.manjuu.promilia` (avoiding other emulator instances like Arknights), checks `MuMuManager.exe version >= 6.3.2.0` before enabling IPC touch/key input (`nemu_input_event_finger_touch_down/up`, `nemu_input_event_key_down/up`, `nemu_input_text`), and captures 1920×1080 background RGBA frames via `nemu_capture_display` (~14ms/frame) with zero foreground focus hijack.
-   - **Anti-cheat note**: On Android MuMu, `com.manjuu.promilia` may display a Tencent ACE emulator warning (`ACE安全风险提示：检测到您运行在模拟器内...`) upon entering the game world. Never attempt to bypass ACE; report it clearly to the user if encountered.
 
 ## 2. Core Open-World Exploration & Reward Workflow
 
@@ -158,4 +154,4 @@ Before concluding or committing:
 
 Load these only when needed:
 - [UI Coordinates, CV Thresholds & Game Mechanics](./references/ui-coordinates-and-mechanics.md) — Calibrated 1920×1080 coordinates, Kibo wheel slots, mount wheel, menu buttons, Home Ranch exit dialog, Zuzanka/Cabbage/Race physics, and background input test matrix.
-- [AZP CLI Command Reference](./references/cli-reference.md) — Complete catalog of all 65 `azp.py` subcommands (PC, MuMu, 3D flight `fly-bearing`/`land`, autonomous `hunt-pois`, 2.5D A* navmesh, RapidOCR/templates, anomaly recovery, Home Ranch harvest, Y-Journal claim, and ONNX YOLO) and module responsibilities.
+- [AZP CLI Command Reference](./references/cli-reference.md) — Complete catalog of all 64 `azp.py` subcommands (PC, CloudShell, 3D flight `fly-bearing`/`land`, autonomous `hunt-pois`, 2.5D A* navmesh, RapidOCR/templates, anomaly recovery, Home Ranch harvest, Y-Journal claim, and ONNX YOLO) and module responsibilities.

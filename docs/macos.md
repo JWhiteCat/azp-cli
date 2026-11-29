@@ -1,6 +1,6 @@
 # macOS 云游戏使用指南
 
-在 macOS 上运行仓库根目录的 `azp.py`，入口会加载 `azp_macos/`。Chrome 后端通过 CDP 向游戏标签页发送键盘、点击、拖动、滚轮、文本和相对视角事件。截图在浏览器内缩放和编码。MuMu for Mac 另提供 ADB 截图与单指触控。
+在 macOS 上运行仓库根目录的 `azp.py`，入口会加载 `azp_macos/`。Chrome 后端通过 CDP 向游戏标签页发送键盘、点击、拖动、滚轮、文本和相对视角事件，截图在浏览器内缩放和编码。
 
 ## 安装和启动
 
@@ -53,18 +53,6 @@ python azp.py nav-plan --name demo --start 430 480 --goal 1500 500 --show-cleara
 ```
 
 `nav-goto --trace-out snaps/route.png` 导出规划路线和实际轨迹。代价图支持净空加权、禁行区、动态障碍和旧版缓存。
-
-## MuMu for Mac
-
-在模拟器中开启 ADB，使用其显示的端口或已连接设备序列号。以下端口仅为示例。
-
-```bash
-python azp.py mumu-list
-python azp.py --mumu-addr 127.0.0.1:16384 mumu-status
-python azp.py --mumu-addr 127.0.0.1:16384 mumu-snap --out snaps/mumu.png
-```
-
-`--backend mumu` 的 `click`、`drag`、`key`、`type` 使用 Android 单指触控、按键事件和 ASCII 文本。移动与转向通过滑动执行，移动中的跳跃或连续交互需要多指操作。移动端小地图以 `(200, 175)` 为参考中心，候选目标使用估算半径。飞行和闭环探索采用 Chrome 桌面游戏布局。用 `--mumu-adb` 指定 ADB 可执行文件。
 
 ## YOLO 与验证
 

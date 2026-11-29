@@ -15,12 +15,8 @@ if __name__ == "__main__" and sys.platform == "darwin":
 
 from PIL import Image
 
-from azp import actions, bg_play, cloud, coop, detector, gamepad, input_ctl as ctl, minigames, mumu, nav, navmesh, ocr_tpl, vision
+from azp import actions, bg_play, cloud, coop, detector, input_ctl as ctl, minigames, nav, navmesh, ocr_tpl, vision
 from azp.win import capture_background, capture_client, check_input_privilege, find_game_window, focus_game, is_focused, user_idle_seconds
-
-
-def _is_mumu(args: argparse.Namespace) -> bool:
-    return getattr(args, "backend", "pc") == "mumu"
 
 
 def _is_cloud(args: argparse.Namespace) -> bool:
@@ -64,19 +60,7 @@ def _open_cloud(args: argparse.Namespace) -> cloud.CloudBackend:
     return cloud.CloudBackend(_build_cloud_config(args))
 
 
-def _open_mumu(args: argparse.Namespace) -> mumu.MumuExtras:
-    return mumu.open_mumu(
-        mumu_path=getattr(args, "mumu_path", None),
-        index=getattr(args, "mumu_index", None),
-        adb_address=getattr(args, "mumu_addr", None),
-        package_name=getattr(args, "mumu_pkg", mumu.DEFAULT_PACKAGE),
-    )
-
-
 def cmd_status(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        cmd_mumu_status(args)
-        return
     gw = find_game_window()
     t0 = time.perf_counter()
     img = capture_client(gw=gw)
@@ -114,9 +98,6 @@ def cmd_focus(args: argparse.Namespace) -> None:
 
 
 def cmd_snap(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        cmd_mumu_snap(args)
-        return
     gw = find_game_window()
     roi = tuple(args.roi) if args.roi else None
     img = capture_client(gw=gw, roi=roi, scale=args.scale, grid=args.grid, grid_step=args.grid_step, save_path=args.out)
@@ -124,11 +105,6 @@ def cmd_snap(args: argparse.Namespace) -> None:
 
 
 def cmd_key(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.press_key(args.key, hold=args.hold, repeat=args.repeat, interval=args.interval)
-            print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "key": args.key, "repeat": args.repeat}))
-        return
     focus_game()
     for i in range(args.repeat):
         ctl.tap(args.key, hold=args.hold, after=args.interval if i + 1 < args.repeat else 0.05)
@@ -136,28 +112,12 @@ def cmd_key(args: argparse.Namespace) -> None:
 
 
 def cmd_hold(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            try:
-                for k in args.keys:
-                    mm.key_down(k)
-                time.sleep(max(0.0, args.sec))
-            finally:
-                for k in reversed(args.keys):
-                    mm.key_up(k)
-        print(json.dumps({"ok": True, "backend": "mumu", "keys": args.keys, "sec": args.sec}))
-        return
     focus_game()
     ctl.hold_keys(args.keys, args.sec)
     print(json.dumps({"ok": True, "backend": args.backend, "keys": args.keys, "sec": args.sec}))
 
 
 def cmd_type(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.input_text(args.text)
-            print(json.dumps({"ok": ok, "backend": "mumu", "length": len(args.text)}))
-        return
     focus_game()
     ctl.type_text(args.text, char_delay=args.char_delay)
     print(json.dumps({"ok": True, "backend": args.backend, "length": len(args.text)}))
@@ -215,22 +175,12 @@ def cmd_click_text(args: argparse.Namespace) -> None:
         return
     target = matches[args.index]
     cx, cy = float(target["center"][0]), float(target["center"][1])
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.tap(cx, cy, hold=args.hold, repeat=args.clicks)
-        print(json.dumps({"ok": ok, "backend": "mumu", "matched": target, "clicked": [cx, cy]}, ensure_ascii=False, indent=2))
-        return
     gw = focus_game()
     ctl.mouse_click_client(cx, cy, button=args.button, clicks=args.clicks, hold=args.hold, gw=gw)
     print(json.dumps({"ok": True, "backend": args.backend, "matched": target, "clicked": [cx, cy]}, ensure_ascii=False, indent=2))
 
 
 def cmd_click(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.tap(args.x, args.y, hold=args.hold, repeat=args.clicks)
-            print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "x": args.x, "y": args.y, "clicks": args.clicks}))
-        return
     gw = focus_game()
     ctl.mouse_click_client(
         args.x,
@@ -245,11 +195,6 @@ def cmd_click(args: argparse.Namespace) -> None:
 
 
 def cmd_drag(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.swipe(args.x1, args.y1, args.x2, args.y2, duration=args.duration, steps=args.steps)
-            print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "from": [args.x1, args.y1], "to": [args.x2, args.y2]}))
-        return
     gw = focus_game()
     ctl.mouse_drag_client(args.x1, args.y1, args.x2, args.y2, duration=args.duration, steps=args.steps, button=args.button, gw=gw)
     print(json.dumps({"ok": True, "from": [args.x1, args.y1], "to": [args.x2, args.y2]}))
@@ -263,21 +208,11 @@ def cmd_scroll(args: argparse.Namespace) -> None:
 
 
 def cmd_move(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.joystick_walk(direction=args.dir, duration=args.sec, sprint=args.sprint, jump=args.jump, spam_f=args.spam_f)
-            print(json.dumps({"ok": ok, "backend": "mumu", "dir": args.dir, "sec": args.sec, "sprint": args.sprint, "spam_f": args.spam_f}))
-        return
     actions.walk(direction=args.dir, duration=args.sec, sprint=args.sprint, jump=args.jump, spam_f=args.spam_f)
     print(json.dumps({"ok": True, "dir": args.dir, "sec": args.sec, "sprint": args.sprint, "spam_f": args.spam_f}))
 
 
 def cmd_turn(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.turn_camera(args.dx, args.dy, steps=args.steps)
-            print(json.dumps({"ok": ok, "backend": "mumu", "dx": args.dx, "dy": args.dy}))
-        return
     actions.turn_camera(args.dx, args.dy, steps=args.steps)
     print(json.dumps({"ok": True, "dx": args.dx, "dy": args.dy}))
 
@@ -300,11 +235,6 @@ def cmd_mount(args: argparse.Namespace) -> None:
 
 
 def cmd_dismiss(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            ok = mm.tap(960, 920, repeat=args.clicks, interval=args.interval)
-            print(json.dumps({"ok": ok, "backend": "mumu", "clicks": args.clicks}, ensure_ascii=False))
-        return
     print(json.dumps(actions.dismiss_reward(clicks=args.clicks, interval=args.interval), ensure_ascii=False))
 
 
@@ -413,16 +343,12 @@ def cmd_mask_uid(args: argparse.Namespace) -> None:
 
 
 def cmd_pois(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            img = mm.screencap()
-    else:
-        gw = find_game_window()
-        img = capture_client(gw=gw)
+    gw = find_game_window()
+    img = capture_client(gw=gw)
     print(
         json.dumps(
             {
-                "backend": "mumu" if _is_mumu(args) else ("cloud" if _is_cloud(args) else "pc"),
+                "backend": "cloud" if _is_cloud(args) else "pc",
                 "heading_deg": nav.estimate_player_heading(img),
                 "hud": vision.check_hud_state(img),
                 "pois": nav.detect_minimap_pois(img),
@@ -603,9 +529,6 @@ def cmd_nav_localize(args: argparse.Namespace) -> None:
     cmap = navmesh.CostMap25D.load(args.name, cache_dir=args.cache_dir)
     if args.frame:
         frame = Image.open(args.frame)
-    elif _is_mumu(args):
-        with _open_mumu(args) as mm:
-            frame = mm.screencap()
     else:
         gw = find_game_window()
         frame = capture_client(gw=gw)
@@ -635,13 +558,6 @@ def cmd_nav_goto(args: argparse.Namespace) -> None:
 
 
 def cmd_bg_snap(args: argparse.Namespace) -> None:
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            t0 = time.perf_counter()
-            img = mm.screencap(scale=args.scale, save_path=args.out)
-            ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            print(json.dumps({"backend": "mumu", "saved": args.out, "size": list(img.size), "display_id": mm.get_display_id(), "capture_ms": ms}))
-        return
     gw = find_game_window()
     t0 = time.perf_counter()
     img = capture_background(gw=gw, scale=args.scale, save_path=args.out)
@@ -727,150 +643,6 @@ def cmd_cloud(args: argparse.Namespace) -> None:
     print(json.dumps(info, ensure_ascii=False, indent=2))
 
 
-def cmd_mumu_list(args: argparse.Namespace) -> None:
-    root = mumu.discover_mumu_root(args.mumu_path)
-    ver = mumu.query_mumu_version(root)
-    dll = mumu.get_mumu_ipc_dll_path(root)
-    insts = mumu.list_mumu_instances(root)
-    print(
-        json.dumps(
-            {
-                "mumu_root": root,
-                "version": ver,
-                "input_version_ok": bool(ver and mumu.is_input_version_supported(ver)),
-                "dll_path": dll,
-                "instances": insts,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
-
-
-def cmd_mumu_status(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        info = mm.info()
-        img = mm.screencap()
-        info["hud"] = vision.check_hud_state(img)
-        info["in_home_ranch"] = coop.is_home_ranch(img)
-        info["minimap"] = vision.analyze_minimap(img)
-        info["red_dots"] = vision.detect_red_dots(img)
-        print(json.dumps(info, ensure_ascii=False, indent=2))
-
-
-def cmd_mumu_snap(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        roi = tuple(args.roi) if getattr(args, "roi", None) else None
-        t0 = time.perf_counter()
-        img = mm.screencap(
-            roi=roi,
-            scale=args.scale,
-            grid=getattr(args, "grid", False),
-            grid_step=getattr(args, "grid_step", 160),
-            save_path=args.out,
-        )
-        ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        print(
-            json.dumps(
-                {
-                    "backend": "mumu",
-                    "saved": args.out,
-                    "size": list(img.size),
-                    "display_id": mm.get_display_id(),
-                    "target_display_matched": mm.has_target_display,
-                    "capture_ms": ms,
-                    "hud": vision.check_hud_state(img) if roi is None and args.scale == 1.0 else None,
-                },
-                ensure_ascii=False,
-            )
-        )
-
-
-def cmd_mumu_tap(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        ok = mm.tap(args.x, args.y, hold=args.hold, repeat=args.repeat, interval=args.interval, contact=args.contact)
-        print(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "backend": "mumu",
-                    "touch_enhanced": mm.input_available,
-                    "display_id": mm.get_display_id(),
-                    "x": args.x,
-                    "y": args.y,
-                    "contact": args.contact,
-                    "repeat": args.repeat,
-                }
-            )
-        )
-
-
-def cmd_mumu_swipe(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        ok = mm.swipe(
-            args.x1,
-            args.y1,
-            args.x2,
-            args.y2,
-            duration=args.duration,
-            steps=args.steps,
-            contact=args.contact,
-        )
-        print(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "backend": "mumu",
-                    "touch_enhanced": mm.input_available,
-                    "from": [args.x1, args.y1],
-                    "to": [args.x2, args.y2],
-                    "duration": args.duration,
-                    "contact": args.contact,
-                }
-            )
-        )
-
-
-def cmd_mumu_key(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        ok = mm.press_key(args.key, hold=args.hold, repeat=args.repeat, interval=args.interval)
-        print(
-            json.dumps(
-                {
-                    "ok": ok,
-                    "backend": "mumu",
-                    "touch_enhanced": mm.input_available,
-                    "key": args.key,
-                    "linux_code": mumu.resolve_linux_keycode(args.key),
-                    "repeat": args.repeat,
-                }
-            )
-        )
-
-
-def cmd_mumu_text(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        ok = mm.input_text(args.text)
-        print(json.dumps({"ok": ok, "backend": "mumu", "touch_enhanced": mm.input_available, "length": len(args.text)}))
-
-
-def cmd_mumu_test(args: argparse.Namespace) -> None:
-    with _open_mumu(args) as mm:
-        latencies = []
-        for _ in range(args.frames):
-            t0 = time.perf_counter()
-            im = mm.screencap()
-            latencies.append(round((time.perf_counter() - t0) * 1000.0, 2))
-        info = mm.info()
-        info["benchmark_frames"] = args.frames
-        info["capture_latencies_ms"] = latencies
-        info["avg_capture_ms"] = round(sum(latencies) / max(1, len(latencies)), 2)
-        if args.out:
-            im.save(args.out)
-            info["saved"] = args.out
-        print(json.dumps(info, ensure_ascii=False, indent=2))
-
-
 def cmd_bg_test(args: argparse.Namespace) -> None:
     print(json.dumps(bg_play.probe_background_gamepad(), ensure_ascii=False, indent=2))
 
@@ -927,9 +699,6 @@ def _load_frame_or_capture(args: argparse.Namespace) -> Image.Image:
     frame = getattr(args, "frame", None)
     if frame:
         return Image.open(frame).convert("RGB")
-    if _is_mumu(args):
-        with _open_mumu(args) as mm:
-            return mm.screencap()
     gw = find_game_window()
     return capture_client(gw=gw)
 
@@ -1030,23 +799,18 @@ def cmd_yolo_prelabel(args: argparse.Namespace) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    env_idx = os.environ.get("AZP_MUMU_INDEX")
     env_backend = cloud.normalize_backend_name(os.environ.get("AZP_BACKEND", "pc"))
     p = argparse.ArgumentParser(
         prog="azp",
-        description="AzurPromilia (蓝色星原) Open-World Automation CLI (PC, MuMu & Built-in CloudShell)",
+        description="AzurPromilia (蓝色星原) Open-World Automation CLI (PC & Built-in CloudShell)",
     )
     p.add_argument(
         "--backend",
         type=cloud.normalize_backend_name,
-        choices=["pc", "mumu", "cloud"],
+        choices=["pc", "cloud"],
         default=env_backend,
-        help="Execution backend: pc (Windows client), mumu (MuMu IPC), or cloud (built-in WebView2 CloudShell; aliases: cloud_web, cloudweb)",
+        help="Execution backend: pc (Windows client) or cloud (built-in WebView2 CloudShell; aliases: cloud_web, cloudweb)",
     )
-    p.add_argument("--mumu-path", default=os.environ.get("AZP_MUMU_PATH"), help="MuMu installation root (auto-detected if omitted)")
-    p.add_argument("--mumu-index", type=int, default=int(env_idx) if env_idx and env_idx.isdigit() else None, help="MuMu instance index (auto-detects com.manjuu.promilia if omitted)")
-    p.add_argument("--mumu-addr", default=os.environ.get("AZP_MUMU_ADDR"), help="Optional MuMu ADB address (e.g. 127.0.0.1:16384 or emulator-5554)")
-    p.add_argument("--mumu-pkg", default=os.environ.get("AZP_MUMU_PKG", mumu.DEFAULT_PACKAGE), help="Target Android package for MuMu display binding")
     p.add_argument("--cloud-exe", default=None, help="Path to azp-cloud.exe (auto-detected or AZP_CLOUD_EXE)")
     p.add_argument("--cloud-url", default=None, help="Cloud game URL or preset (manjuu, manjuu-alt, 163, or http(s)://...)")
     p.add_argument("--cloud-width", type=int, default=None, help="CloudShell physical client width (default 1280)")
@@ -1088,7 +852,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sec", type=float, default=1.0)
     s.set_defaults(func=cmd_hold)
 
-    s = sub.add_parser("type", help="Type text into active backend (WM_CHAR on CloudShell, Unicode SendInput on PC, IPC on MuMu)")
+    s = sub.add_parser("type", help="Type text into active backend (WM_CHAR on CloudShell, Unicode SendInput on PC)")
     s.add_argument("text")
     s.add_argument("--char-delay", type=float, default=0.005)
     s.set_defaults(func=cmd_type)
@@ -1299,59 +1063,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--hover", action="store_true", help="Descend to ground without dismounting")
     s.set_defaults(func=cmd_land)
 
-    s = sub.add_parser("bg-snap", help="Capture game screenshot in background via PrintWindow (PC) or MuMu IPC")
+    s = sub.add_parser("bg-snap", help="Capture game screenshot in background via PrintWindow")
     s.add_argument("--out", required=True)
     s.add_argument("--scale", type=float, default=0.75)
     s.set_defaults(func=cmd_bg_snap)
-
-    s = sub.add_parser("mumu-list", help="List MuMu emulator instances, version, and IPC DLL path")
-    s.set_defaults(func=cmd_mumu_list)
-
-    s = sub.add_parser("mumu-status", help="Inspect MuMu IPC screencap/touch enhancements, display_id, and HUD state")
-    s.set_defaults(func=cmd_mumu_status)
-
-    s = sub.add_parser("mumu-snap", help="Zero-focus-hijack MuMu IPC enhanced screenshot (nemu_capture_display)")
-    s.add_argument("--out", required=True, help="Output PNG path")
-    s.add_argument("--roi", nargs=4, type=int, metavar=("X1", "Y1", "X2", "Y2"))
-    s.add_argument("--scale", type=float, default=1.0)
-    s.add_argument("--grid", action="store_true")
-    s.add_argument("--grid-step", type=int, default=160)
-    s.set_defaults(func=cmd_mumu_snap)
-
-    s = sub.add_parser("mumu-tap", help="Zero-focus-hijack MuMu IPC enhanced touch tap")
-    s.add_argument("x", type=float)
-    s.add_argument("y", type=float)
-    s.add_argument("--hold", type=float, default=mumu.TOUCH_HOLD_SEC)
-    s.add_argument("--repeat", type=int, default=1)
-    s.add_argument("--interval", type=float, default=0.08)
-    s.add_argument("--contact", type=int, default=0, help="0-based finger slot (mapped to MuMu 1-based finger_id)")
-    s.set_defaults(func=cmd_mumu_tap)
-
-    s = sub.add_parser("mumu-swipe", help="Zero-focus-hijack MuMu IPC enhanced smooth swipe")
-    s.add_argument("x1", type=float)
-    s.add_argument("y1", type=float)
-    s.add_argument("x2", type=float)
-    s.add_argument("y2", type=float)
-    s.add_argument("--duration", type=float, default=0.30)
-    s.add_argument("--steps", type=int, default=None)
-    s.add_argument("--contact", type=int, default=0)
-    s.set_defaults(func=cmd_mumu_swipe)
-
-    s = sub.add_parser("mumu-key", help="Zero-focus-hijack MuMu IPC enhanced Linux key press")
-    s.add_argument("key", help="Key name (e.g. esc, back, space, w) or Android KeyEvent code")
-    s.add_argument("--hold", type=float, default=0.05)
-    s.add_argument("--repeat", type=int, default=1)
-    s.add_argument("--interval", type=float, default=0.10)
-    s.set_defaults(func=cmd_mumu_key)
-
-    s = sub.add_parser("mumu-text", help="Zero-focus-hijack MuMu IPC text input (nemu_input_text)")
-    s.add_argument("text")
-    s.set_defaults(func=cmd_mumu_text)
-
-    s = sub.add_parser("mumu-test", help="Benchmark MuMu IPC 截图增强 and verify 触控增强 capabilities")
-    s.add_argument("--frames", type=int, default=5)
-    s.add_argument("--out", default=None)
-    s.set_defaults(func=cmd_mumu_test)
 
     s = sub.add_parser("bg-test", help="Test whether ViGEmBus virtual Xbox controller moves camera while unfocused")
     s.set_defaults(func=cmd_bg_test)

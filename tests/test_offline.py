@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from azp import coop, detector, mumu, nav, navmesh, ocr_tpl, vision
+from azp import coop, detector, nav, navmesh, ocr_tpl, vision  # noqa: E402
 
 SNAPS = os.path.join(ROOT, "snaps")
 
@@ -157,25 +157,7 @@ def run_tests() -> None:
     res_mask = vision.mask_uid_image(dummy)
     assert res_mask["uid_box"] == [107, 1037, 363, 1080], res_mask
 
-    # 8. MuMu index parsing, input version gate (>= 6.3.2.0), and keycode mapping (matching MAA)
-    assert mumu.parse_mumu_index("emulator-5554") == 0
-    assert mumu.parse_mumu_index("emulator-5556") == 1
-    assert mumu.parse_mumu_index("127.0.0.1:16384") == 0
-    assert mumu.parse_mumu_index("127.0.0.1:16416") == 1
-    assert mumu.parse_mumu_index("127.0.0.1:16388") == 32  # >= 32 bit-swizzle
-    assert mumu.parse_mumu_index("127.0.0.1:7555") == 0
-    assert mumu.parse_mumu_index("127.0.0.1:5555") == 0
-    assert mumu.is_input_version_supported("6.3.1.9") is False
-    assert mumu.is_input_version_supported("6.3.2.0") is True
-    assert mumu.is_input_version_supported("6.8.8.0") is True
-    assert mumu.is_input_version_supported("6.4") is True
-    assert mumu.resolve_linux_keycode("esc") == 1
-    assert mumu.resolve_linux_keycode("w") == 17
-    assert mumu.resolve_linux_keycode("space") == 57
-    assert mumu.resolve_linux_keycode("back") == 158
-    assert mumu.resolve_linux_keycode(111) == 1
-
-    # 9. 2.5D world-map costmap baking, A* ground vs fly, online obstacle replanning & 3D portal edges
+    # 8. 2.5D world-map costmap baking, A* ground vs fly, online obstacle replanning & 3D portal edges
     syn = Image.new("RGB", (1920, 1080), (42, 86, 42))  # Flat green grass
     dr = ImageDraw.Draw(syn)
     # Paint a large blue lake blocking the direct horizontal line y=400..700, x=750..1150
