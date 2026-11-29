@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 concurrency:
   group: cloudshell-${{ github.ref }}
   cancel-in-progress: true
@@ -24,8 +28,8 @@ jobs:
     name: Build CloudShell (Windows C++20)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build azp-cloud.exe

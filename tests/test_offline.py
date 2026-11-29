@@ -341,6 +341,8 @@ def run_tests() -> None:
         pre_info = detector.prelabel_yolo_dataset(dataset_dir=ds_dir, min_score=0.75)
         assert pre_info["ok"] is True, pre_info
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(
         "ALL_OFFLINE_TESTS_PASSED",
         {
