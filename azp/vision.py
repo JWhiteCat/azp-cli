@@ -11,6 +11,23 @@ from PIL import Image, ImageDraw
 UID_BOX_NORM: Tuple[float, float, float, float] = (80.0 / 1440.0, 778.0 / 810.0, 272.0 / 1440.0, 1.0)
 DEFAULT_UID_MASK_COLOR: Tuple[int, int, int] = (18, 22, 26)
 
+# Canonical 1920x1080 minimap geometry and stagnation-diff ROI
+MINIMAP_CX: int = 143
+MINIMAP_CY: int = 121
+MINIMAP_R: int = 86
+MINIMAP_DIFF_ROI: Tuple[int, int, int, int] = (65, 45, 220, 198)
+
+# World-map UI overlay regions on 1920x1080 (x1, y1, x2, y2) to exclude from terrain/POI scans
+MAP_UI_EXCLUSION_BOXES: Tuple[Tuple[int, int, int, int], ...] = (
+    (0, 0, 260, 95),          # Top-left 冒险地图 title
+    (1810, 0, 1920, 95),      # Top-right X close button
+    (0, 815, 220, 1080),      # Bottom-left 奇波对决 + compass + UID
+    (220, 1025, 420, 1080),   # Bottom-left UID strip
+    (715, 975, 1215, 1065),   # Bottom-center zoom bar
+    (1785, 560, 1920, 875),   # Right-side 筛选 / 采集物 / 探索度 buttons
+    (1660, 880, 1920, 1080),  # Bottom-right 世界地图 medallion
+)
+
 
 # Top-right menu icon red-dot approximate centers on 1920x1080
 TOP_MENU_DOTS: Dict[str, Tuple[int, int, int, int]] = {
@@ -27,17 +44,90 @@ TOP_MENU_DOTS: Dict[str, Tuple[int, int, int, int]] = {
 }
 
 
-def to_rgb_array(img: Image.Image) -> np.ndarray:
+def to_rgb_array(img: Union[Image.Image, np.ndarray]) -> np.ndarray:
+    if isinstance(img, np.ndarray):
+        arr = img[:, :, :3] if img.ndim == 3 and img.shape[2] == 4 else img
+        return arr.astype(np.uint8, copy=False)
     if img.mode != "RGB":
         img = img.convert("RGB")
     return np.asarray(img, dtype=np.uint8)
 
 
-def _norm_arr(img: Image.Image) -> np.ndarray:
+def to_rgb_1080(img: Union[str, os.PathLike[str], Image.Image, np.ndarray]) -> np.ndarray:
+    """Convert a path, PIL image, or ndarray into a canonical (1080, 1920, 3) uint8 RGB array."""
+    if isinstance(img, (str, os.PathLike)):
+        with Image.open(img) as opened:
+            im = opened.convert("RGB")
+        if im.size != (1920, 1080):
+            im = im.resize((1920, 1080), Image.Resampling.BILINEAR)
+        return np.asarray(im, dtype=np.uint8)
+    if isinstance(img, Image.Image):
+        rgb_im = img if img.mode == "RGB" else img.convert("RGB")
+        if rgb_im.size != (1920, 1080):
+            rgb_im = rgb_im.resize((1920, 1080), Image.Resampling.BILINEAR)
+        return np.asarray(rgb_im, dtype=np.uint8)
     arr = to_rgb_array(img)
     if arr.shape[:2] != (1080, 1920):
-        arr = to_rgb_array(img.resize((1920, 1080), Image.Resampling.BILINEAR))
+        im = Image.fromarray(arr).resize((1920, 1080), Image.Resampling.BILINEAR)
+        return np.asarray(im, dtype=np.uint8)
     return arr
+
+
+def _norm_arr(img: Union[str, os.PathLike[str], Image.Image, np.ndarray]) -> np.ndarray:
+    """Backwards-compatible alias for :func:`to_rgb_1080`."""
+    return to_rgb_1080(img)
+
+
+def postprocess_capture(
+    img: Image.Image,
+    roi: Optional[Tuple[int, int, int, int]] = None,
+    scale: float = 1.0,
+    grid: bool = False,
+    grid_step: int = 160,
+    save_path: Optional[str] = None,
+    *,
+    logical_roi: bool = False,
+    logical_size: Tuple[int, int] = (1920, 1080),
+    grid_origin: Optional[Tuple[int, int]] = None,
+) -> Image.Image:
+    """Apply optional ROI crop, coordinate grid overlay, bilinear resize, and PNG save."""
+    ox, oy = grid_origin if grid_origin is not None else (0, 0)
+    if roi is not None:
+        rx1, ry1, rx2, ry2 = roi
+        if logical_roi or rx2 > img.width or ry2 > img.height:
+            sx = img.width / float(logical_size[0])
+            sy = img.height / float(logical_size[1])
+            rx1 = int(round(rx1 * sx))
+            ry1 = int(round(ry1 * sy))
+            rx2 = int(round(rx2 * sx))
+            ry2 = int(round(ry2 * sy))
+        rx1 = max(0, min(img.width, int(rx1)))
+        ry1 = max(0, min(img.height, int(ry1)))
+        rx2 = max(rx1 + 1, min(img.width, int(rx2)))
+        ry2 = max(ry1 + 1, min(img.height, int(ry2)))
+        ox, oy = rx1, ry1
+        img = img.crop((rx1, ry1, rx2, ry2))
+
+    if grid:
+        draw = ImageDraw.Draw(img)
+        iw, ih = img.size
+        step = max(1, int(grid_step))
+        for gx in range(0, iw, step):
+            draw.line([(gx, 0), (gx, ih)], fill=(255, 255, 0), width=1)
+            draw.text((gx + 3, 4), str(ox + gx), fill=(255, 255, 0))
+        for gy in range(0, ih, step):
+            draw.line([(0, gy), (iw, gy)], fill=(255, 255, 0), width=1)
+            draw.text((4, gy + 3), str(oy + gy), fill=(255, 255, 0))
+
+    if scale != 1.0:
+        nw = max(1, int(round(img.width * scale)))
+        nh = max(1, int(round(img.height * scale)))
+        img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+
+    if save_path:
+        os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
+        img.save(save_path)
+    return img
 
 
 def frame_diff(img1: Image.Image, img2: Image.Image, roi: Tuple[int, int, int, int] = (260, 140, 1660, 940)) -> float:
@@ -243,9 +333,9 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
 
 def analyze_minimap(img: Image.Image) -> Dict[str, object]:
     """Analyze the top-left circular minimap (center ~ 143, 121, radius ~ 88)."""
-    arr = _norm_arr(img)
+    arr = to_rgb_1080(img)
 
-    cx, cy, r = 143, 121, 86
+    cx, cy, r = MINIMAP_CX, MINIMAP_CY, MINIMAP_R
     sub = arr[cy - r : cy + r, cx - r : cx + r]
     yy, xx = np.ogrid[-r:r, -r:r]
     dist2 = xx * xx + yy * yy
