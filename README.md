@@ -137,3 +137,17 @@ python azp.py claim-codex                                   # 一键领取 Esc -
 python azp.py build-facility                                # 自动修复/建造附近增效设施 (F -> 确认/建造)
 python azp.py mask-uid snaps/a.png --out snaps/a_masked.png # 提交截图前对左下角 UID 进行纯色打码
 ```
+
+## 参与贡献与开发规范
+
+欢迎提交 Issue 与 Pull Request。开发与提交前请先阅读 [开发与 PR 规范（CONTRIBUTING.md）](CONTRIBUTING.md)，遵守跨平台纯核心分层、Conventional Commits、文档同步与截图 UID 打码要求，并运行本地自检：
+
+```powershell
+ruff check .
+python tests/test_offline.py
+python tests/test_cloud.py
+python tests/test_navmesh.py
+python tests/macos/test_offline.py
+python tests/macos/test_navmesh.py
+python -m unittest discover -s tests/macos
+```
