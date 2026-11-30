@@ -59,11 +59,18 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
         # Bearing in degrees: 0=North(up), 90=East(right), 180=South(down), 270=West(left)
         bearing = (math.degrees(math.atan2(dx, -dy)) + 360.0) % 360.0
 
-        # Check if there is a tiny green checkmark immediately bottom-right (completed challenge)
+        # Check if there is a tiny vivid-green checkmark immediately bottom-right (completed challenge).
+        # Require strong G-B separation (> 55) and B < 135 so teal-green forest/water terrain on the
+        # minimap (e.g. Wuye Forest ~[112, 170, 158]) never falsely flags an active POI as completed.
         cx_i, cy_i = int(round(xs.mean())), int(round(ys.mean()))
         chk_roi = sub[max(0, cy_i) : min(2 * r, cy_i + 16), max(0, cx_i) : min(2 * r, cx_i + 16)].astype(np.int16)
         green_chk = int(
-            ((chk_roi[:, :, 1] > 165) & (chk_roi[:, :, 1] - chk_roi[:, :, 0] > 45) & (chk_roi[:, :, 2] < 160)).sum()
+            (
+                (chk_roi[:, :, 1] > 185)
+                & (chk_roi[:, :, 1] - chk_roi[:, :, 0] > 65)
+                & (chk_roi[:, :, 1] - chk_roi[:, :, 2] > 55)
+                & (chk_roi[:, :, 2] < 135)
+            ).sum()
         )
         completed = green_chk >= 6
 
