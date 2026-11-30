@@ -84,7 +84,9 @@ python azp.py nav-plan --name wolf_north --start 352 585 --goal 630 530 --mode g
 python azp.py nav-obstacle nogo-add --name wolf_north --id cliff_a --nogo-mode ground --poly 900 400 980 400 980 480 900 480 --reason cliff
 python azp.py nav-goto --name wolf_north --start 352 585 --goal 630 530 --max-legs 8 --trace-out snaps/nav_trace.png
 
-# 4. Live 3D viewport perception: floating distance icons, [F] prompt OCR, and optional ONNX YOLO / hybrid CV
+# 4. Live 3D viewport perception: Tab exploration sonar, floating distance icons, [F] prompt OCR, and optional ONNX YOLO / hybrid CV
+python azp.py tab-scan                # triggers in-game Tab sonar scan and detects revealed 3D chest/challenge/wumi/egg markers + steer_dx
+python azp.py tab-loot --steps 10 --kinds chest wumi  # closed-loop Tab-sonar marker chaser (turn-in-place when |err_x|>360, auto-dismiss reward popup, clears aggroed mobs, never presses G)
 python azp.py hud-markers             # detects chest/challenge/wumi/egg icons + OCRs distance (m) & steer_dx
 python azp.py read-f                  # OCRs active [F] prompt bar and classifies chest/facility/star_vein/challenge/gather
 python azp.py yolo-detect             # runs optional models/azp_yolo.onnx (zero PyTorch) or hybrid CV/template fallback
@@ -105,8 +107,8 @@ python azp.py pois                    # minimap player heading (PCA narrow-tip) 
 1. **Unactivated Star Vein Teleporters (`星脉节点`)**: High Exploration EXP + `90 红晶` + new fast-travel anchor. Approach and run `azp.py interact --taps 6` + `azp.py dismiss`. Note: `雾叶密林` (Mist-Leaf Forest) has continuous poison-mist DoT until story/antidote progression.
 2. **Booster Facilities (`增效设施`)**: Use `python azp.py build-facility` (waits `1.15s` after `F` for panel slide-in; handles both white repair modals `确认 (1245, 660)` and right-hand parchment build panels `建造 (1570, 885)`, whether already opened by `goto-bearing` spam-F or still in open-world). Already-built facilities (`采集小屋`/`伐木场`/`星辉矿场`/`元素祭坛` etc.) are classified as `built_facility` by `read-f` and automatically skipped by `hunt-pois`. If short on `尘石` or `风铜矿`, run `python azp.py home-harvest` first to one-click harvest Home Ranch production buildings (live-verified `0 → 311 尘石`!).
 3. **Kibo Puzzles (`奇波解谜`)**: When near a puzzle (`near_kibo_puzzle: true` or bunny icon overhead):
-   - If the element is obvious (amber crystal → `light`, sprout/stump → `grass`, dry leaf pile → `fire`, cracked cairn → `thunder` Earth+Thunder slot `(1270, 515)`), run `python azp.py kibo-puzzle <element>`.
-   - Otherwise run `python azp.py solve-puzzle` (cycles wheel elements automatically with empty-slot `Esc` guard until `Q` glow clears, then loots drops).
+   - If the element is obvious (amber crystal → `light`, sprout/stump → `grass`, dry leaf pile → `fire`, cracked cairn → `thunder`, shadow barrier → `dark`), run `python azp.py kibo-puzzle <element>`.
+   - Otherwise run `python azp.py solve-puzzle` (layout-agnostic 9-slot diamond grid sweep across `KIBO_WHEEL_GRID_SLOTS`, handles custom `编辑网格` user wheel layouts with empty-slot `Esc` guard and wheel-open verification until `Q` glow clears).
 4. **Exploration Challenges (`探索挑战`)**:
    - **Zuzanka Ladder (`搭建祖赞卡之梯`)**: Start challenge (`F` → click `开始 (1585, 910)`), then run the 100Hz BitBlt CV solver:
      ```powershell

@@ -18,7 +18,7 @@ macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专�
 - [azp/_compat.py](azp/_compat.py)：基于 OpenCV/NumPy 的 `scipy.ndimage` / `scipy.signal` 兼容层（`azp_macos/_compat.py` 为兼容重导出垫片）
 - [azp/coords.py](azp/coords.py)：基于锚点的响应式坐标映射（`CanvasGeometry`、`infer_anchor`、`UI_POINTS` 及轮盘/星之旅录/红点坐标常量；`azp_macos/coords.py` 为兼容重导出垫片）
 - [azp/backend.py](azp/backend.py)：零 Win32 依赖的活跃后端协议与注册表（`BackendProtocol`、`get_active_backend` / `use_backend` / `is_cloud_active`）
-- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽兜底、字幕防遮挡且带上限防高亮地面误触的飞行态检测 `is_flying`，以及非战斗血条绯红扣血检测 `hazard_vignette`）/ 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条（含 `y=80..740` 顶部世界头目大血条）/ 顶部红点 / 截图后处理与 UID 打码（`to_rgb_1080`、`postprocess_capture`、`mask_uid_image`）
+- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽与亮白石面兜底、结合 `Q` 与地面 `Shift` 键帽防残留 `[Ctrl]` 误判的飞行态检测 `is_flying`、`获得` 暗底居中高光弹窗 `is_reward_popup` 识别与防加载屏误判，以及非战斗血条绯红扣血检测 `hazard_vignette`）/ 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条（含 `y=80..740` 顶部世界头目大血条）/ 顶部红点 / 截图后处理与 UID 打码（`to_rgb_1080`、`postprocess_capture`、`mask_uid_image`）
 - [azp/minimap.py](azp/minimap.py)：纯离线小地图感知（POI 连通域聚类、自动适配 CloudShell 720p H.264 柔化白标 `192`+低饱和度阈值、PCA 窄尖端玩家朝向估计 + 720p 金箭头色偏兜底、`is_home_ranch` 家园判定）
 
 ### 跨平台感知与 2.5D 寻路（去重纯核心 + 平台门面）
@@ -35,11 +35,11 @@ macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专�
 - [azp/input_ctl.py](azp/input_ctl.py)：基于 `SendInput` 硬件扫描码（`KEYEVENTF_SCANCODE`）的键鼠控制器、3D 相对视角旋转、地图拖拽与滚轮缩放
 - [azp/gamepad.py](azp/gamepad.py)：基于本机 `ViGEmBus` / `ViGEmClient.dll` 的虚拟 Xbox 360 手柄驱动
 - [azp/actions.py](azp/actions.py)：核心可中断跑图收集、骑乘（`mount`）、360° 侦察（`scan360`）、奇波轮盘解谜（`kibo-puzzle`）、星结捕获（`capture`）、自动战斗切人（`combat`）、对话/弹窗推进与大世界巡逻（`explore`），同时兼容重导出 `azp/rewards.py` 与 `azp/world_ops.py`
-- [azp/rewards.py](azp/rewards.py)：一键领奖与增效设施建造（日常/游记 `claim-daily`、星之旅录 `claim-journal`、山谷秘藏全 4 行 `x=1390` 等级徽章 `claim-valley`、星临旅记 `claim-events`、星临图志 `claim-codex`、`build-facility`）
+- [azp/rewards.py](azp/rewards.py)：一键领奖与增效设施建造（日常/游记 `claim-daily`、星之旅录 `claim-journal`、山谷秘藏支持自动下滚翻页领取 Lv.6+ 的 `claim-valley`、星临旅记 `claim-events`、星临图志 `claim-codex`、支持多词条 `[F]` 列表重试的 `build-facility`）
 - [azp/world_ops.py](azp/world_ops.py)：世界地图区域切换（`world-map`）、地图传送+抽屉关闭与边缘居中+等待加载（`teleport`）、退出家园（`exit-home`）及家园一键收取（`home-harvest`）
-- [azp/nav.py](azp/nav.py)：导航门面，提供地面按罗盘方位导航（`goto-bearing`，含 `95°` 180° 翻转护栏）与奇波解谜全属性自动轮询求解（`solve-puzzle`），并重导出 `azp/minimap.py`、`azp/flight.py` 与 `azp/poi_hunter.py`
+- [azp/nav.py](azp/nav.py)：导航门面，提供地面按罗盘方位导航（`goto-bearing`，含 `95°` 180° 翻转护栏）与不依赖自定义排布的 9 格菱形奇波轮盘自动求解（`solve-puzzle`），并重导出 `azp/minimap.py`、`azp/flight.py` 与 `azp/poi_hunter.py`
 - [azp/flight.py](azp/flight.py)：**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与零坠伤安全降落（`land`）**
-- [azp/poi_hunter.py](azp/poi_hunter.py)：**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）**
+- [azp/poi_hunter.py](azp/poi_hunter.py)：**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、不可达跳过记忆、周期 `Tab` 探索扫描、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）与 `Tab` 探索声呐 3D 悬浮标追踪拾取（`tab-scan` / `tab-loot`，严格不触发 `G` 抓奇波）**
 - [azp/minigames.py](azp/minigames.py)：100Hz/25Hz `BitBlt` / CloudShell `PrintWindow` 实时视觉小游戏求解器（`solve-zuzanka` 11/12 三星通关、`solve-race` 坐骑挑战支持 ONNX YOLO 或抗水晶山白核 CV、`solve-cabbage` 变身菜鸡默认 27ms 抗夜空 `R` 声呐蓝标 CV + `--model` 可选 ONNX YOLO）
 - [azp/bg_play.py](azp/bg_play.py)：PC 端 `PrintWindow` + `ViGEmBus` 虚拟手柄后台探测模块（`bg-test` / `bg-explore`）
 - [azp/coop.py](azp/coop.py)：PC 端空闲协作探索模块（`coop-explore`，`PhysicalInputMonitor` 区分物理操作与注入 `SendInput`，人工动键鼠 ~30ms 内松键让权，支持自动退出家园）
@@ -97,7 +97,9 @@ python azp.py exit-home                                     # 退出星临者的
 python azp.py goto-bearing 273.3 --sec 3.0                  # 对齐罗盘方位并冲刺拾取
 python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导航（W+Space 越崖 + 3 轮飞行偏航对齐 + 毒雾熔断 + Ctrl 零坠伤迫降）
 python azp.py land                                          # 从高空安全按 Ctrl 降落至触地后再按 T 下坐骑（零坠伤）
-python azp.py hunt-pois --steps 12 --idle-sec 15            # 闭环小地图 POI 自动清扫（遇崖切飞行、自动解谜/建设施/战斗拾取，动键鼠 ~30ms 让权）
+python azp.py hunt-pois --steps 12 --idle-sec 15            # 闭环小地图 POI 自动清扫（遇崖切飞行、周期 Tab 扫描、不可达跳过、自动解谜/建设施/战斗拾取，动键鼠 ~30ms 让权）
+python azp.py tab-scan                                      # 触发游戏内 Tab 探索声呐扫描，输出 3D 悬浮图标（宝箱/挑战/乌咪/奇波蛋）及转向 steer_dx
+python azp.py tab-loot --steps 10 --kinds chest wumi        # 基于 Tab 声呐的闭环 3D 悬浮标追踪拾取（自动清怪/防绕圈/关闭获得弹窗，不按 G 抓奇波）
 python azp.py nav-plan --name sprout_valley --start 820 540 --goal 1386 241 --clearance-weight 1.0 --preview snaps/plan.png --show-clearance  # EDT 净空走廊加权规划与净空可视化预览
 python azp.py nav-obstacle nogo-add --name sprout_valley --id cliff_a --nogo-mode ground --poly 900 400 980 400 980 480 900 480 --reason cliff  # 添加静态多边形禁行区
 python azp.py nav-obstacle nogo-del --name sprout_valley --id cliff_a                    # 删除指定 ID 的静态禁行区

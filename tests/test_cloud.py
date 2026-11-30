@@ -260,11 +260,13 @@ def _test_coord_scaling_and_mouse_messages() -> None:
     assert cloud.unpack_lparam(moves[-1][3]) == (960, 540)
     assert posted[-1][1] == cloud.WM_LBUTTONUP
 
-    # scroll sends WM_MOUSEWHEEL with SCREEN coords in lParam and signed delta*120 in wParam
+    # scroll sends WM_MOUSEMOVE (client coords) then WM_MOUSEWHEEL (SCREEN coords + signed delta*120)
     posted.clear()
     cb.scroll(-2, x=960, y=540, gw=gw)
-    assert len(posted) == 1
-    _, msg, wp, lp = posted[0]
+    assert len(posted) == 2
+    assert posted[0][1] == cloud.WM_MOUSEMOVE
+    assert cloud.unpack_lparam(posted[0][3]) == (640, 360)
+    _, msg, wp, lp = posted[1]
     assert msg == cloud.WM_MOUSEWHEEL
     wheel_delta = (wp >> 16) & 0xFFFF
     if wheel_delta >= 0x8000:

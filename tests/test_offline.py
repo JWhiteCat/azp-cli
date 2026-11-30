@@ -329,6 +329,45 @@ def run_tests() -> None:
     boss_hud = vision.check_hud_state(Image.fromarray(boss_arr))
     assert boss_hud["in_combat"] is True and boss_hud["enemy_bar_rows"] >= 5, boss_hud
 
+    # 13. Regression tests for live-discovered vision, Kibo wheel, built_facility & Tab-sonar fixes
+    from azp import actions as azp_actions
+    from azp import poi_hunter
+
+    # 13a. Dark-backdrop '获得' reward spotlight must NOT false-trigger is_loading_screen
+    syn_reward = np.full((1080, 1920, 3), (18, 20, 24), dtype=np.uint8)
+    syn_reward[440:640, 820:1100] = (185, 185, 190)
+    assert vision.is_reward_popup(Image.fromarray(syn_reward)) is True
+    assert vision.is_loading_screen(Image.fromarray(syn_reward)) is False
+
+    # 13b. Bright white stone/snow behind HP bar still passes in_world_hud when G-card & Q-slot are rich
+    white_stone = np.asarray(_load("lake_puz2.png").convert("RGB"), dtype=np.uint8).copy()
+    white_stone[960:1045, 760:1145] = (232, 232, 232)  # bright sunlit stone behind HP bar
+    white_stone[998:1004, 835:1085] = (248, 248, 248)  # HP bar itself
+    # Inject rich high-contrast texture into G-card slot (y=972..1025, x=1158..1202)
+    white_stone[972:1025, 1158:1202] = 20
+    white_stone[980:1015, 1166:1194] = (60, 180, 235)
+    ws_hud = vision.check_hud_state(Image.fromarray(white_stone))
+    assert ws_hud["in_world_hud"] is True and ws_hud["loading"] is False, ws_hud
+
+    # 13c. Stale post-dismount [Ctrl] hint on ground must NOT false-trigger is_flying when Q + ground Shift are active
+    stale_ctrl = np.asarray(_load("lake_puz2.png").convert("RGB"), dtype=np.uint8).copy()
+    stale_ctrl[591:619, 1812:1864] = (245, 245, 245)   # stale right-hand [Ctrl] white pill
+    stale_ctrl[1035:1047, 1642:1654] = (235, 235, 235) # Q keycap caption
+    stale_ctrl[1035:1047, 1525:1565] = (235, 235, 235) # ground Shift keycap caption
+    sc_hud = vision.check_hud_state(Image.fromarray(stale_ctrl))
+    assert sc_hud["in_world_hud"] is True and sc_hud["is_flying"] is False, sc_hud
+
+    # 13d. Built Booster Facility keywords & 9-slot diamond Kibo wheel + dark element
+    assert ocr_tpl._classify_interact_text("投食点") == "built_facility"
+    assert ocr_tpl._classify_interact_text("采矿场") == "built_facility"
+    assert azp_actions.KIBO_WHEEL_SLOTS["dark"] == (1115, 600)
+    assert len(azp_actions.KIBO_WHEEL_GRID_SLOTS) == 9
+
+    # 13e. POI skip memory matches nearby unreachable bearings & distinguishes new targets
+    skipped = [(45.0, 32.0)]
+    assert poi_hunter._is_poi_skipped({"bearing_deg": 52.0, "dist_px": 36.0}, skipped) is True
+    assert poi_hunter._is_poi_skipped({"bearing_deg": 180.0, "dist_px": 32.0}, skipped) is False
+
     # Test HybridDetector fallback + dataset scaffold + prelabel round-trip in temp dir
     hd = detector.HybridDetector(model_path=None)
     assert hd.backend_name == "hybrid_cv_template"
