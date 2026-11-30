@@ -25,12 +25,28 @@ class _HuntState:
             "combats_won": 0,
             "flight_climbs": 0,
             "recoveries": 0,
+            "pois_skipped": 0,
+            "tab_scans": 0,
         }
     )
     stalled_streak: int = 0
     last_bearing: Optional[float] = None
     last_dist: Optional[float] = None
     skip_f_once: bool = False
+    skipped_pois: List[tuple[float, float]] = field(default_factory=list)
+
+
+def _ang_diff(a: float, b: float) -> float:
+    return abs(((a - b + 180.0) % 360.0) - 180.0)
+
+
+def _is_poi_skipped(poi: Dict[str, object], skipped_pois: List[tuple[float, float]]) -> bool:
+    b = float(poi["bearing_deg"])
+    d = float(poi["dist_px"])
+    for sb, sd in skipped_pois:
+        if _ang_diff(b, sb) < 28.0 and abs(d - sd) < 18.0:
+            return True
+    return False
 
 
 def _save_step_snap(gw: GameWindow, snap_dir: Optional[str], step_idx: int, tag: str) -> None:
@@ -89,7 +105,7 @@ def _handle_puzzle_step(
     ctl.tap("q", hold=0.06, after=2.8)
     hud_q = vision.check_hud_state(capture_client(gw=gw))
     if hud_q["in_world_hud"] and hud_q["near_kibo_puzzle"]:
-        puz_res = nav.solve_puzzle_auto(elements=("fire", "grass", "light", "water", "earth", "ice", "thunder"))
+        puz_res = nav.solve_puzzle_auto()
         solved = bool(puz_res.get("ok"))
     else:
         puz_res = {"ok": True, "solved_by": "quick_q"}
@@ -155,24 +171,36 @@ def _handle_poi_movement(
     """
     from . import nav
 
-    pois = [p for p in minimap.detect_minimap_pois(img) if (not p["completed"]) and float(p["dist_px"]) <= max_dist]
-    if not pois:
+    all_pois = [p for p in minimap.detect_minimap_pois(img) if (not p["completed"]) and float(p["dist_px"]) <= max_dist]
+    if not all_pois:
         return "no_more_pois"
+
+    pois = [p for p in all_pois if not _is_poi_skipped(p, state.skipped_pois)]
+    if not pois:
+        entry["action"] = "all_pois_unreachable"
+        return "poi_unreachable"
 
     target = pois[0]
     bearing = float(target["bearing_deg"])
     dist_px = float(target["dist_px"])
     entry["target_poi"] = target
 
-    same_dir = state.last_bearing is not None and abs(((bearing - state.last_bearing + 180.0) % 360.0) - 180.0) < 35.0
+    same_dir = state.last_bearing is not None and _ang_diff(bearing, state.last_bearing) < 35.0
     if same_dir and state.last_dist is not None and (state.last_dist - dist_px) < 6.0:
         state.stalled_streak += 1
     elif not same_dir:
         state.stalled_streak = 0
 
     if state.stalled_streak >= 3:
+        state.skipped_pois.append((bearing, dist_px))
+        state.stats["pois_skipped"] += 1
+        state.stalled_streak = 0
+        state.last_bearing = None
+        state.last_dist = None
         entry["action"] = "skip_unreachable_poi"
-        return "poi_unreachable"
+        if len(pois) <= 1:
+            return "poi_unreachable"
+        return None
 
     if state.stalled_streak >= 1 and allow_fly and dist_px >= 28.0:
         # Escalate over cliff/rock obstruction via step-back + W+Space 3D flight (skip if already right next to POI)
@@ -281,6 +309,13 @@ def hunt_pois(
                 log.append(entry)
                 continue
 
+            if hud["in_world_hud"] and not hud["in_combat"] and (step_idx == 1 or step_idx % 4 == 0):
+                ctl.tap("tab", hold=0.05, after=0.55)
+                state.stats["tab_scans"] += 1
+                img = capture_client(gw=gw)
+                hud = vision.check_hud_state(img)
+                entry["hud"] = hud
+
             if hud["in_combat"]:
                 _handle_combat_step(gw, state, entry, _should_abort, snap_dir, step_idx)
                 log.append(entry)
@@ -325,4 +360,160 @@ def hunt_pois(
     }
 
 
-__all__ = ["hunt_pois"]
+def tab_scan_markers(
+    kinds: tuple[str, ...] = ("chest", "challenge", "wumi", "egg"),
+    ocr_distance: bool = False,
+    wait_sec: float = 0.65,
+    press_tab: bool = True,
+) -> Dict[str, object]:
+    """Trigger the in-game Tab exploration sonar scan and detect 3D floating markers + steering deltas."""
+    gw = focus_game()
+    if press_tab:
+        ctl.tap("tab", hold=0.05, after=wait_sec)
+    img = capture_client(gw=gw)
+    hud = vision.check_hud_state(img)
+    markers = list(ocr_tpl.detect_floating_markers(img, kinds=kinds, use_ocr=ocr_distance))
+    markers.sort(key=lambda m: (m["distance_m"] if m.get("distance_m") is not None else 9999, abs(float(m.get("err_x", 0.0)))))
+    return {
+        "ok": True,
+        "count": len(markers),
+        "markers": markers,
+        "hud": hud,
+        "pois": minimap.detect_minimap_pois(img),
+    }
+
+
+def tab_loot_loop(
+    steps: int = 8,
+    kinds: tuple[str, ...] = ("chest", "wumi"),
+    max_turn_dx: int = 420,
+    snap_dir: Optional[str] = None,
+) -> Dict[str, object]:
+    """Closed-loop Tab-sonar 3D marker chaser: scans nearby chests/Wumi, steers via err_x, loots & clears mobs.
+
+    Strictly avoids Kibo capture (never touches G).
+    """
+    if snap_dir:
+        os.makedirs(snap_dir, exist_ok=True)
+
+    gw = focus_game()
+    log: List[Dict[str, object]] = []
+    stats = {"looted": 0, "combats": 0, "scans": 0, "recoveries": 0, "unstucks": 0}
+    no_marker_turns = 0
+    stop_reason = "completed"
+    prev_chase_img = None
+
+    try:
+        for step_idx in range(1, max(1, steps) + 1):
+            img = capture_client(gw=gw)
+            hud = vision.check_hud_state(img)
+            entry: Dict[str, object] = {"step": step_idx, "hud": hud}
+
+            if hud["loading"]:
+                time.sleep(1.5)
+                entry["action"] = "wait_loading"
+                log.append(entry)
+                continue
+
+            if hud.get("hazard_vignette"):
+                entry["action"] = "hazard_abort"
+                log.append(entry)
+                stop_reason = "hazard_vignette"
+                break
+
+            if not hud["in_world_hud"]:
+                if vision.is_reward_popup(img):
+                    rewards.dismiss_reward(clicks=2)
+                    stats["looted"] += 1
+                    entry["action"] = "dismiss_reward"
+                    log.append(entry)
+                    continue
+                rec = ocr_tpl.recover_anomaly(auto_confirm_repair=False)
+                stats["recoveries"] += 1
+                entry["action"] = "recover"
+                entry["result"] = rec
+                if not vision.check_hud_state(capture_client(gw=gw))["in_world_hud"]:
+                    rewards.dismiss_reward(clicks=2)
+                    ctl.tap("esc", hold=0.06, after=0.45)
+                log.append(entry)
+                continue
+
+            if hud["in_combat"]:
+                res = actions.combat_burst(duration=14.0, switch_chars=True)
+                stats["combats"] += 1
+                entry["action"] = "combat"
+                entry["result"] = res
+                log.append(entry)
+                continue
+
+            if hud["has_interact_f"]:
+                f_info = ocr_tpl.read_interact_prompt(img)
+                cat = str(f_info.get("category", "unknown"))
+                if cat != "built_facility":
+                    actions.interact_spam(taps=5, interval=0.18)
+                    rewards.dismiss_reward(clicks=2)
+                    stats["looted"] += 1
+                    entry["action"] = f"loot_{cat}"
+                    entry["prompt"] = f_info.get("primary")
+                    log.append(entry)
+                    continue
+
+            # Trigger Tab sonar scan and locate 3D floating markers (high-confidence >= 0.86 excludes texture false positives)
+            ctl.tap("tab", hold=0.05, after=0.60)
+            stats["scans"] += 1
+            img = capture_client(gw=gw)
+            raw_markers = list(ocr_tpl.detect_floating_markers(img, kinds=kinds, use_ocr=False, threshold=0.86))
+            markers = [
+                m
+                for m in raw_markers
+                if not (860.0 <= float(m["x"]) <= 1060.0 and 700.0 <= float(m["y"]) <= 980.0)
+            ]
+            if not markers:
+                no_marker_turns += 1
+                if no_marker_turns >= 4:
+                    stop_reason = "no_markers"
+                    entry["action"] = "no_markers_stop"
+                    log.append(entry)
+                    break
+                # Pan 90 deg right to look for more Tab-scanned chests/Wumi
+                actions.turn_camera(570, 0, steps=16)
+                entry["action"] = "pan_search"
+                log.append(entry)
+                continue
+
+            no_marker_turns = 0
+            markers.sort(key=lambda m: abs(float(m.get("err_x", 0.0))))
+            target = markers[0]
+            err_x = float(target.get("err_x", 0.0))
+            steer_dx = int(max(-max_turn_dx, min(max_turn_dx, int(target.get("steer_dx", 0)))))
+            if abs(steer_dx) > 25:
+                actions.turn_camera(steer_dx, 0, steps=max(8, abs(steer_dx) // 32))
+            if abs(err_x) > 360.0:
+                # Marker is far to the side/behind: turn in place first instead of orbiting it in circles
+                entry["action"] = "turn_to_marker"
+            elif prev_chase_img is not None and vision.frame_diff(prev_chase_img, img, roi=vision.MINIMAP_DIFF_ROI) < 3.0:
+                side_key = "a" if (stats["unstucks"] % 2 == 0) else "d"
+                actions.walk(f"w{side_key}", duration=0.9, sprint=True, jump=True, spam_f=True)
+                stats["unstucks"] += 1
+                entry["action"] = "chase_marker"
+            else:
+                actions.walk("w", duration=2.0, sprint=True, jump=False, spam_f=True)
+                entry["action"] = "chase_marker"
+            prev_chase_img = img
+            entry["target"] = {"kind": target["kind"], "x": target["x"], "y": target["y"], "steer_dx": steer_dx}
+            if snap_dir:
+                capture_client(gw=gw).save(os.path.join(snap_dir, f"tab_{step_idx:02d}.png"))
+            log.append(entry)
+    finally:
+        ctl.release_movement_keys()
+
+    return {
+        "ok": stop_reason in ("completed", "no_markers"),
+        "stop_reason": stop_reason,
+        "steps_run": len(log),
+        "stats": stats,
+        "log": log,
+    }
+
+
+__all__ = ["hunt_pois", "tab_loot_loop", "tab_scan_markers"]

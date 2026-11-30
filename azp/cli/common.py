@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from azp.cloud_config import CloudConfig
 
 # Pure parser choice/default constants (kept free of Win32/OCR/ONNX imports for fast --help).
-KIBO_ELEMENTS: Tuple[str, ...] = ("fire", "earth", "grass", "ice", "water", "thunder", "light")
+KIBO_ELEMENTS: Tuple[str, ...] = ("fire", "earth", "grass", "ice", "water", "thunder", "light", "dark")
 MOUNT_SLOTS: Tuple[str, ...] = ("bird", "wolf")
 JOURNAL_TABS: Tuple[str, ...] = ("main", "home", "adventure", "companion", "trial")
 WORLD_ZONES: Tuple[str, ...] = ("charlulu", "sprout_valley")

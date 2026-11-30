@@ -21,41 +21,55 @@ from .minimap import (
     detect_minimap_pois,
     estimate_player_heading,
 )
-from .poi_hunter import hunt_pois
+from .poi_hunter import hunt_pois, tab_loot_loop, tab_scan_markers
 from .win import capture_client, focus_game
 
 
 def solve_puzzle_auto(
-    elements: Sequence[str] = ("grass", "fire", "light", "water", "thunder", "ice", "earth"),
+    elements: Optional[Sequence[str]] = None,
     wait_after: float = 2.6,
 ) -> Dict[str, object]:
-    """Try Kibo puzzle wheel elements sequentially until the Q puzzle glow disappears (solved).
+    """Try Kibo puzzle wheel slots sequentially until the Q puzzle glow disappears (solved).
 
-    Guards against empty wheel slots: if clicking a slot leaves the Kibo wheel open
-    (``in_world_hud == False``), presses Esc to dismiss the wheel and continues trying
-    instead of falsely treating the cleared HUD as solved.
+    When ``elements`` is ``None`` (default), sweeps all 9 positions of the 3x3 diamond grid
+    (``actions.KIBO_WHEEL_GRID_SLOTS``) so custom user ``编辑网格`` layouts work out of the box.
+    Verifies the wheel actually opened (aborts cleanly if swimming/blocked) and guards against
+    empty wheel slots (presses Esc if clicking a slot leaves ``in_world_hud == False``).
     """
     gw = focus_game()
     tried: List[str] = []
     skipped_empty: List[str] = []
     solved_by: Optional[str] = None
 
-    for el in elements:
-        actions.kibo_puzzle(el, wait_after=wait_after)
-        tried.append(el)
+    if elements:
+        targets = [(el, actions.KIBO_WHEEL_SLOTS[el.lower().strip()]) for el in elements]
+    else:
+        targets = list(actions.KIBO_WHEEL_GRID_SLOTS)
+
+    for label, xy in targets:
+        cast_res = actions.kibo_puzzle_slot(xy, wait_after=wait_after, label=label)
+        if not cast_res.get("wheel_opened", True):
+            return {
+                "ok": False,
+                "solved_by": None,
+                "wheel_unavailable": True,
+                "tried": tried,
+                "skipped_empty": skipped_empty,
+            }
+        tried.append(label)
         img = capture_client(gw=gw)
         hud = vision.check_hud_state(img)
         if not hud["in_world_hud"] and not hud["loading"]:
             # Clicked an empty slot on the wheel; close wheel and keep trying
             ctl.tap("esc", hold=0.06, after=0.35)
-            skipped_empty.append(el)
+            skipped_empty.append(label)
             continue
         if not hud["near_kibo_puzzle"]:
             # Wait briefly and re-verify so temporary skill-cooldown dimming is not mistaken for a solve
             time.sleep(1.1)
             hud2 = vision.check_hud_state(capture_client(gw=gw))
             if hud2["in_world_hud"] and not hud2["near_kibo_puzzle"]:
-                solved_by = el
+                solved_by = label
                 break
 
     # Loot any spawned rewards/drops
@@ -182,4 +196,6 @@ __all__ = [
     "hunt_pois",
     "safe_land",
     "solve_puzzle_auto",
+    "tab_loot_loop",
+    "tab_scan_markers",
 ]

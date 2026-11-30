@@ -102,14 +102,46 @@ def interact_spam(taps: int = 5, interval: float = 0.2) -> None:
 
 # 1920x1080 Kibo puzzle wheel (hold Q) 3x3 diamond grid coordinates
 KIBO_WHEEL_SLOTS: Dict[str, tuple[int, int]] = {
-    "fire": (960, 355),      # 火 (top)
-    "earth": (805, 435),     # 地 (upper-left)
-    "grass": (1115, 435),    # 木/草 (upper-right)
-    "ice": (650, 515),       # 冰 (left)
-    "water": (960, 515),     # 水 (center)
-    "thunder": (1270, 515),  # 雷/地 (right)
-    "light": (805, 600),     # 光 (lower-left)
+    "fire": (960, 355),      # Top
+    "earth": (805, 435),     # Upper-left
+    "grass": (1115, 435),    # Upper-right
+    "ice": (650, 515),       # Far-left
+    "water": (960, 515),     # Center
+    "thunder": (1270, 515),  # Far-right
+    "light": (805, 600),     # Lower-left
+    "dark": (1115, 600),     # Lower-right
 }
+
+# Full 9-slot 3x3 diamond grid in priority sweep order (layout-agnostic for custom user 编辑网格 wheels)
+KIBO_WHEEL_GRID_SLOTS: tuple[tuple[str, tuple[int, int]], ...] = (
+    ("top", (960, 355)),
+    ("left", (650, 515)),
+    ("upper_left", (805, 435)),
+    ("upper_right", (1115, 435)),
+    ("center", (960, 515)),
+    ("right", (1270, 515)),
+    ("lower_left", (805, 600)),
+    ("lower_right", (1115, 600)),
+    ("bottom", (960, 685)),
+)
+
+
+def kibo_puzzle_slot(xy: tuple[int, int], wait_after: float = 2.8, label: str = "slot") -> Dict[str, object]:
+    """Open the Kibo puzzle wheel (hold Q), verify it opened, and click a specific 1920x1080 slot."""
+    gw = ensure_focus()
+    ctl.key_down("q")
+    time.sleep(0.85)
+    ctl.key_up("q")
+    time.sleep(0.45)
+    img_open = capture_client(gw=gw)
+    hud_open = vision.check_hud_state(img_open)
+    if hud_open["in_world_hud"]:
+        # Wheel could not open (e.g., swimming, mid-air, or Q unavailable)
+        return {"ok": False, "wheel_opened": False, "element": label, "slot": [xy[0], xy[1]]}
+    x, y = xy
+    ctl.mouse_click_client(x, y, hold=0.08, gw=gw)
+    time.sleep(wait_after)
+    return {"ok": True, "wheel_opened": True, "element": label, "slot": [x, y]}
 
 
 def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
@@ -117,15 +149,7 @@ def kibo_puzzle(element: str, wait_after: float = 2.8) -> Dict[str, object]:
     key = element.lower().strip()
     if key not in KIBO_WHEEL_SLOTS:
         raise ValueError(f"Unknown element {element!r}. Valid: {list(KIBO_WHEEL_SLOTS)}")
-    gw = ensure_focus()
-    ctl.key_down("q")
-    time.sleep(0.85)
-    ctl.key_up("q")
-    time.sleep(0.45)
-    x, y = KIBO_WHEEL_SLOTS[key]
-    ctl.mouse_click_client(x, y, hold=0.08, gw=gw)
-    time.sleep(wait_after)
-    return {"ok": True, "element": key, "slot": [x, y]}
+    return kibo_puzzle_slot(KIBO_WHEEL_SLOTS[key], wait_after=wait_after, label=key)
 
 
 # 1920x1080 Mount wheel (hold T) slot coordinates

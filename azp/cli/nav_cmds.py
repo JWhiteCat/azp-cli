@@ -26,8 +26,34 @@ def cmd_pois(args: argparse.Namespace) -> None:
 def cmd_solve_puzzle(args: argparse.Namespace) -> None:
     from azp import nav
 
-    els = args.elements if args.elements else ("grass", "fire", "light", "water", "earth", "ice", "thunder")
+    els = args.elements if args.elements else None
     res = nav.solve_puzzle_auto(elements=els, wait_after=args.wait)
+    _out(res)
+
+
+def cmd_tab_scan(args: argparse.Namespace) -> None:
+    from azp import nav
+
+    kinds = tuple(args.kinds) if args.kinds else ("chest", "challenge", "wumi", "egg")
+    res = nav.tab_scan_markers(
+        kinds=kinds,
+        ocr_distance=args.ocr,
+        wait_sec=args.wait,
+        press_tab=not args.no_tab,
+    )
+    _out(res)
+
+
+def cmd_tab_loot(args: argparse.Namespace) -> None:
+    from azp import nav
+
+    kinds = tuple(args.kinds) if args.kinds else ("chest", "wumi")
+    res = nav.tab_loot_loop(
+        steps=args.steps,
+        kinds=kinds,
+        max_turn_dx=args.max_turn,
+        snap_dir=args.snap_dir,
+    )
     _out(res)
 
 
@@ -322,3 +348,17 @@ def register_parsers(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--idle-sec", type=float, default=0.0, help="When >0, wait for user physical idle and yield within ~30ms on takeover")
     s.add_argument("--snap-dir", default=None)
     s.set_defaults(func=cmd_hunt_pois)
+
+    s = sub.add_parser("tab-scan", help="Press Tab sonar to reveal nearby explorable POIs and detect 3D floating markers")
+    s.add_argument("--kinds", nargs="+", choices=["chest", "challenge", "wumi", "egg"], default=None)
+    s.add_argument("--ocr", action="store_true", help="Also OCR meter distance below each marker (slower)")
+    s.add_argument("--wait", type=float, default=0.65)
+    s.add_argument("--no-tab", action="store_true", help="Inspect current frame without pressing Tab first")
+    s.set_defaults(func=cmd_tab_scan)
+
+    s = sub.add_parser("tab-loot", help="Autonomous Tab-sonar 3D marker chaser (steers toward visible chests/Wumi, loots, fights mobs; never captures Kibo)")
+    s.add_argument("--steps", type=int, default=8)
+    s.add_argument("--kinds", nargs="+", choices=["chest", "challenge", "wumi", "egg"], default=None)
+    s.add_argument("--max-turn", type=int, default=420)
+    s.add_argument("--snap-dir", default=None)
+    s.set_defaults(func=cmd_tab_loot)
