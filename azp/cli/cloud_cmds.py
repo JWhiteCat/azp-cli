@@ -100,6 +100,47 @@ def cmd_cloud(args: argparse.Namespace) -> None:
         _out(res)
         return
 
+    if action == "reconnect":
+        from azp import vision
+
+        gw = cb.find_window(auto_launch=True)
+        t0 = time.monotonic()
+        timeout = max(10.0, float(args.timeout))
+        stage = "already_in_world"
+        img = cb.capture(gw=gw)
+        hud = vision.check_hud_state(img)
+        if not hud["in_world_hud"]:
+            # Dismiss idle timeout modal (e.g. code=1020) and click 开始游戏 (0..1 normalized coords)
+            cb.click(960.0 / 1920.0, 640.0 / 1080.0, normalized=True, gw=gw)
+            time.sleep(0.8)
+            cb.click(1550.0 / 1920.0, 965.0 / 1080.0, normalized=True, gw=gw)
+            stage = "clicked_start_game"
+            clicked_journey = False
+            while (time.monotonic() - t0) < timeout:
+                time.sleep(2.5)
+                img = cb.capture(gw=gw)
+                hud = vision.check_hud_state(img)
+                if hud["in_world_hud"]:
+                    stage = "in_world"
+                    break
+                elapsed = time.monotonic() - t0
+                if not clicked_journey and elapsed >= 22.0:
+                    cb.click(960.0 / 1920.0, 880.0 / 1080.0, normalized=True, gw=gw)
+                    clicked_journey = True
+                    stage = "clicked_start_journey"
+                elif clicked_journey and int(elapsed) % 10 == 0:
+                    cb.click(960.0 / 1920.0, 880.0 / 1080.0, normalized=True, gw=gw)
+        _out(
+            {
+                "ok": bool(hud["in_world_hud"]),
+                "action": "reconnect",
+                "stage": stage,
+                "elapsed_sec": round(time.monotonic() - t0, 1),
+                "hud": hud,
+            }
+        )
+        return
+
     # action == "status"
     info = cb.info()
     if info.get("running"):
@@ -160,6 +201,11 @@ def register_parsers(sub: argparse._SubParsersAction) -> None:
     cc.add_argument("--title", default=None, help="Window title to close")
     cc.add_argument("--timeout", type=float, default=5.0, help="Seconds to wait before force termination")
     cc.set_defaults(func=cmd_cloud)
+
+    cr = csub.add_parser("reconnect", help="Recover from CloudShell idle disconnect (code=1020 -> 开始游戏 -> 开始旅程)")
+    cr.add_argument("--title", default=None, help="Window title to reconnect")
+    cr.add_argument("--timeout", type=float, default=75.0, help="Max seconds to wait for open-world HUD")
+    cr.set_defaults(func=cmd_cloud)
 
     cb = csub.add_parser("build", help="Compile native C++20 WebView2 CloudShell (CloudShell/dist/azp-cloud.exe)")
     cb.add_argument("--arch", choices=["x64", "arm64"], default=None, help="Target architecture (default: x64)")

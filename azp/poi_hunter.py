@@ -398,10 +398,13 @@ def tab_loot_loop(
 
     gw = focus_game()
     log: List[Dict[str, object]] = []
-    stats = {"looted": 0, "combats": 0, "scans": 0, "recoveries": 0, "unstucks": 0}
+    stats = {"looted": 0, "combats": 0, "scans": 0, "recoveries": 0, "unstucks": 0, "climbs": 0, "puzzles": 0}
     no_marker_turns = 0
     stop_reason = "completed"
     prev_chase_img = None
+    prev_target_xy: Optional[tuple[float, float]] = None
+    marker_stall_count = 0
+    last_tab_ts = 0.0
 
     try:
         for step_idx in range(1, max(1, steps) + 1):
@@ -439,9 +442,19 @@ def tab_loot_loop(
                 continue
 
             if hud["in_combat"]:
-                res = actions.combat_burst(duration=14.0, switch_chars=True)
+                res = actions.combat_burst(duration=14.0, switch_chars=False)
                 stats["combats"] += 1
                 entry["action"] = "combat"
+                entry["result"] = res
+                log.append(entry)
+                continue
+
+            if hud["near_kibo_puzzle"]:
+                from . import nav
+
+                res = nav.solve_puzzle_auto()
+                stats["puzzles"] += 1
+                entry["action"] = "solve_puzzle"
                 entry["result"] = res
                 log.append(entry)
                 continue
@@ -453,16 +466,23 @@ def tab_loot_loop(
                     actions.interact_spam(taps=5, interval=0.18)
                     rewards.dismiss_reward(clicks=2)
                     stats["looted"] += 1
+                    marker_stall_count = 0
+                    prev_target_xy = None
                     entry["action"] = f"loot_{cat}"
                     entry["prompt"] = f_info.get("primary")
                     log.append(entry)
                     continue
 
-            # Trigger Tab sonar scan and locate 3D floating markers (high-confidence >= 0.86 excludes texture false positives)
-            ctl.tap("tab", hold=0.05, after=0.60)
-            stats["scans"] += 1
-            img = capture_client(gw=gw)
-            raw_markers = list(ocr_tpl.detect_floating_markers(img, kinds=kinds, use_ocr=False, threshold=0.86))
+            # Trigger Tab sonar scan on a ~5s cooldown (sonar lasts ~7s in-game)
+            now_ts = time.monotonic()
+            if (now_ts - last_tab_ts) >= 5.0:
+                ctl.tap("tab", hold=0.05, after=0.55)
+                last_tab_ts = time.monotonic()
+                stats["scans"] += 1
+                img = capture_client(gw=gw)
+            # Use slightly relaxed template threshold when CloudShell captures below 1080p (upscale softens edges)
+            match_th = 0.80 if img.size[0] < 1600 else 0.85
+            raw_markers = list(ocr_tpl.detect_floating_markers(img, kinds=kinds, use_ocr=False, threshold=match_th))
             markers = [
                 m
                 for m in raw_markers
@@ -470,6 +490,8 @@ def tab_loot_loop(
             ]
             if not markers:
                 no_marker_turns += 1
+                prev_target_xy = None
+                marker_stall_count = 0
                 if no_marker_turns >= 4:
                     stop_reason = "no_markers"
                     entry["action"] = "no_markers_stop"
@@ -484,23 +506,70 @@ def tab_loot_loop(
             no_marker_turns = 0
             markers.sort(key=lambda m: abs(float(m.get("err_x", 0.0))))
             target = markers[0]
+            tx, ty = float(target["x"]), float(target["y"])
             err_x = float(target.get("err_x", 0.0))
-            steer_dx = int(max(-max_turn_dx, min(max_turn_dx, int(target.get("steer_dx", 0)))))
-            if abs(steer_dx) > 25:
-                actions.turn_camera(steer_dx, 0, steps=max(8, abs(steer_dx) // 32))
-            if abs(err_x) > 360.0:
+            # Scale steering down on 720p windows where mouse-delta sensitivity per pixel is ~1.5x higher
+            steer_scale = 0.55 if img.size[0] < 1600 else 1.0
+            raw_steer = int(round(int(target.get("steer_dx", 0)) * steer_scale))
+            steer_dx = int(max(-max_turn_dx, min(max_turn_dx, raw_steer)))
+            if abs(steer_dx) > 20:
+                actions.turn_camera(steer_dx, 0, steps=max(8, abs(steer_dx) // 24))
+
+            xy_stalled = (
+                prev_target_xy is not None
+                and abs(tx - prev_target_xy[0]) <= 8.0
+                and abs(ty - prev_target_xy[1]) <= 8.0
+            )
+            minimap_stalled = (
+                prev_chase_img is not None
+                and vision.frame_diff(prev_chase_img, img, roi=vision.MINIMAP_DIFF_ROI) < 3.0
+            )
+
+            if ty > 800.0:
+                # Marker pinned along bottom edge is behind the camera: turn ~180 deg in place instead of walking away
+                actions.turn_camera(900, 0, steps=20)
+                entry["action"] = "turn_around_to_marker"
+                marker_stall_count = 0
+            elif abs(err_x) > 360.0:
                 # Marker is far to the side/behind: turn in place first instead of orbiting it in circles
                 entry["action"] = "turn_to_marker"
-            elif prev_chase_img is not None and vision.frame_diff(prev_chase_img, img, roi=vision.MINIMAP_DIFF_ROI) < 3.0:
-                side_key = "a" if (stats["unstucks"] % 2 == 0) else "d"
-                actions.walk(f"w{side_key}", duration=0.9, sprint=True, jump=True, spam_f=True)
-                stats["unstucks"] += 1
-                entry["action"] = "chase_marker"
+                marker_stall_count = 0
+            elif xy_stalled or minimap_stalled:
+                marker_stall_count += 1
+                if marker_stall_count >= 3:
+                    # Target is behind a wall/locked chest/unreachable: stop cleanly instead of looping
+                    stop_reason = "marker_stalled"
+                    entry["action"] = "marker_stalled_stop"
+                    entry["target"] = {"kind": target["kind"], "x": tx, "y": ty, "steer_dx": steer_dx}
+                    log.append(entry)
+                    break
+                if ty < 340.0:
+                    # Elevated target on a cliff/ledge/roof: flight-hop up onto it
+                    ctl.tap("t", hold=0.06, after=0.45)
+                    ctl.hold_keys(["space"], duration=2.2)
+                    ctl.hold_keys(["w", "space"], duration=1.8)
+                    ctl.tap("t", hold=0.06, after=0.7)
+                    stats["climbs"] += 1
+                    entry["action"] = "climb_to_marker"
+                else:
+                    # Low curb/boulder obstacle: brief mount-hop over it or strafe-jump around
+                    if marker_stall_count == 1:
+                        ctl.tap("t", hold=0.06, after=0.45)
+                        ctl.hold_keys(["w", "space"], duration=1.2)
+                        ctl.tap("t", hold=0.06, after=0.6)
+                    else:
+                        side_key = "a" if (stats["unstucks"] % 2 == 0) else "d"
+                        actions.walk(f"w{side_key}", duration=1.0, sprint=True, jump=True, spam_f=True)
+                    stats["unstucks"] += 1
+                    entry["action"] = "unstuck_hop"
             else:
+                marker_stall_count = 0
                 actions.walk("w", duration=2.0, sprint=True, jump=False, spam_f=True)
                 entry["action"] = "chase_marker"
+
             prev_chase_img = img
-            entry["target"] = {"kind": target["kind"], "x": target["x"], "y": target["y"], "steer_dx": steer_dx}
+            prev_target_xy = (tx, ty)
+            entry["target"] = {"kind": target["kind"], "x": tx, "y": ty, "steer_dx": steer_dx}
             if snap_dir:
                 capture_client(gw=gw).save(os.path.join(snap_dir, f"tab_{step_idx:02d}.png"))
             log.append(entry)
@@ -516,4 +585,93 @@ def tab_loot_loop(
     }
 
 
-__all__ = ["hunt_pois", "tab_loot_loop", "tab_scan_markers"]
+DEFAULT_SWEEP_BEARINGS: tuple[float, ...] = (0.0, 75.0, 150.0, 225.0, 300.0, 35.0, 115.0, 195.0, 275.0)
+
+
+def sweep_area(
+    hops: int = 4,
+    hop_sec: float = 4.5,
+    climb_sec: float = 2.8,
+    bearings: Optional[List[float]] = None,
+    tab_steps: int = 8,
+    poi_steps: int = 6,
+    kinds: tuple[str, ...] = ("chest", "wumi", "challenge"),
+    max_dist: float = 74.0,
+) -> Dict[str, object]:
+    """Multi-hop aerial grid sweeper: hops across a subregion, running Tab-sonar loot + minimap POI hunt at each stop.
+
+    Strictly avoids Kibo capture (never touches G).
+    """
+    from . import nav
+
+    plan = list(bearings) if bearings else list(DEFAULT_SWEEP_BEARINGS)
+    totals = {
+        "hops_done": 0,
+        "looted": 0,
+        "puzzles_solved": 0,
+        "facilities_built": 0,
+        "combats_won": 0,
+    }
+    hop_logs: List[Dict[str, object]] = []
+    stop_reason = "completed"
+    gw = focus_game()
+
+    for hop_idx in range(0, max(0, int(hops)) + 1):
+        hop_entry: Dict[str, object] = {"hop": hop_idx}
+        if hop_idx > 0:
+            deg = float(plan[(hop_idx - 1) % len(plan)])
+            fly_res = nav.fly_to_bearing(target_bearing=deg, fly_sec=hop_sec, climb_sec=climb_sec, land=True)
+            hop_entry["bearing"] = deg
+            hop_entry["fly_ok"] = bool(fly_res.get("ok"))
+            if fly_res.get("aborted_hazard"):
+                hop_entry["aborted"] = "hazard_vignette"
+                hop_logs.append(hop_entry)
+                stop_reason = "hazard_vignette"
+                break
+
+        img = capture_client(gw=gw)
+        hud = vision.check_hud_state(img)
+        if hud.get("hazard_vignette"):
+            hop_entry["aborted"] = "hazard_vignette"
+            hop_logs.append(hop_entry)
+            stop_reason = "hazard_vignette"
+            break
+        if not hud["in_world_hud"]:
+            rewards.dismiss_reward(clicks=2)
+            hud = vision.check_hud_state(capture_client(gw=gw))
+            if not hud["in_world_hud"]:
+                hop_entry["aborted"] = "not_in_world"
+                hop_logs.append(hop_entry)
+                stop_reason = "not_in_world"
+                break
+
+        tab_res = tab_loot_loop(steps=tab_steps, kinds=kinds)
+        t_stats = dict(tab_res.get("stats") or {})
+        totals["looted"] += int(t_stats.get("looted", 0))
+        totals["puzzles_solved"] += int(t_stats.get("puzzles", 0))
+        totals["combats_won"] += int(t_stats.get("combats", 0))
+        hop_entry["tab"] = {"stop_reason": tab_res.get("stop_reason"), "stats": t_stats}
+
+        poi_res = hunt_pois(steps=poi_steps, max_dist=max_dist, allow_fly=True)
+        p_stats = dict(poi_res.get("stats") or {})
+        totals["looted"] += int(p_stats.get("interacts_looted", 0))
+        totals["puzzles_solved"] += int(p_stats.get("puzzles_solved", 0))
+        totals["facilities_built"] += int(p_stats.get("facilities_built", 0))
+        totals["combats_won"] += int(p_stats.get("combats_won", 0))
+        hop_entry["poi"] = {"stop_reason": poi_res.get("stop_reason"), "stats": p_stats}
+
+        totals["hops_done"] += 1
+        hop_logs.append(hop_entry)
+        if tab_res.get("stop_reason") == "hazard_vignette" or poi_res.get("stop_reason") == "hazard_vignette":
+            stop_reason = "hazard_vignette"
+            break
+
+    return {
+        "ok": stop_reason == "completed",
+        "stop_reason": stop_reason,
+        "totals": totals,
+        "hops": hop_logs,
+    }
+
+
+__all__ = ["DEFAULT_SWEEP_BEARINGS", "hunt_pois", "sweep_area", "tab_loot_loop", "tab_scan_markers"]

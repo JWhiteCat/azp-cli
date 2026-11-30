@@ -102,6 +102,23 @@ def cmd_hunt_pois(args: argparse.Namespace) -> None:
     _out(res)
 
 
+def cmd_sweep_area(args: argparse.Namespace) -> None:
+    from azp import poi_hunter
+
+    kinds = tuple(args.kinds) if args.kinds else ("chest", "wumi", "challenge")
+    res = poi_hunter.sweep_area(
+        hops=args.hops,
+        hop_sec=args.hop_sec,
+        climb_sec=args.climb,
+        bearings=args.bearings,
+        tab_steps=args.tab_steps,
+        poi_steps=args.poi_steps,
+        kinds=kinds,
+        max_dist=args.max_dist,
+    )
+    _out(res)
+
+
 def cmd_nav_bake(args: argparse.Namespace) -> None:
     from PIL import Image
     from azp import navmesh
@@ -362,3 +379,14 @@ def register_parsers(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--max-turn", type=int, default=420)
     s.add_argument("--snap-dir", default=None)
     s.set_defaults(func=cmd_tab_loot)
+
+    s = sub.add_parser("sweep-area", help="Multi-hop aerial sweeper combining fly-bearing + tab-loot + hunt-pois (never captures Kibo)")
+    s.add_argument("--hops", type=int, default=4, help="Number of flight hops after sweeping current spot")
+    s.add_argument("--hop-sec", type=float, default=4.5, help="Cruise seconds per aerial hop")
+    s.add_argument("--climb", type=float, default=2.8, help="Vertical climb seconds per hop")
+    s.add_argument("--bearings", nargs="+", type=float, default=None, help="Custom compass bearings sequence (deg)")
+    s.add_argument("--tab-steps", type=int, default=8, help="Max tab-loot steps per stop")
+    s.add_argument("--poi-steps", type=int, default=6, help="Max hunt-pois steps per stop")
+    s.add_argument("--kinds", nargs="+", choices=["chest", "challenge", "wumi", "egg"], default=None)
+    s.add_argument("--max-dist", type=float, default=74.0)
+    s.set_defaults(func=cmd_sweep_area)
