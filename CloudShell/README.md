@@ -12,6 +12,7 @@ Native Windows C++20 Win32 + WebView2 host window for playing **Azur Promilia (�
 | Screenshot | `PrintWindow` (`PW_RENDERFULLCONTENT`, works when occluded/backgrounded) |
 | Input | Win32 `PostMessageW` bridged to WebView2 CDP `Input.*` |
 | Relative camera | `WM_MOUSEMOVE` with `wParam = MK_XBUTTON2` (`0x0040`, when XBUTTON2 is not held), `lParam = MAKELPARAM(W/2 + dx, H/2 + dy)` |
+| Floating ball hot-toggle | `PostMessageW(hwnd, WM_APP + 1, hide ? 1 : 0, 0)` toggles auto-hide of cloud floating ball & latency badge at runtime |
 
 ## Prerequisites
 
@@ -36,6 +37,7 @@ CloudShell\dist\azp-cloud.exe `
   [--user-data-dir <dir>] `
   [--log-file <file>] `
   [--inject <script.js>]... `
+  [--hide-floating-ball] `
   [--devtools] `
   [--debug-port <port>] `
   [--disable-webgl2]
@@ -48,4 +50,5 @@ CloudShell\dist\azp-cloud.exe `
 ## Embedded `cloud_policy.js` Notes
 
 - Forces `{ unadjustedMovement: true }` on physical `Element.prototype.requestPointerLock` calls (with `NotSupportedError`/`TypeError` fallback) so WebView2 uses Windows Raw Input (`WM_INPUT`) rather than `SetCursorPos` center-warping, preventing camera spin/jump on high-DPI (>100%) displays when looking upward.
-- Separates physical user input (`mousedown`/`pointerdown`/foreground `keydown`) from automated `InputBridge` CDP events, scopes expected mouse entries to a single dispatch timestamp, and drops impossible >300px single-frame locked-pointer spikes before the cloud SDK clamps them.
+- Separates physical user input (`mousedown`/`pointerdown`/foreground `keydown`) from automated `InputBridge` CDP events (`mousePressed` tagged with `press=true`), scopes expected mouse entries to a single dispatch timestamp, and drops impossible >300px single-frame locked-pointer spikes before the cloud SDK clamps them.
+- When `--hide-floating-ball` is enabled (default in `azp.py cloud launch`, hot-togglable via `WM_APP + 1`), applies `visibility: hidden !important; pointer-events: none !important;` to the cloud floating ball (`div:has(> img[alt="悬浮球"])` / `div:has(> button[aria-label="游戏菜单"])`) and network latency badge (`#gameVideo ~ div:has(svg):not(:has(input, textarea, button))` / `#game-video ~ ...`) while backgrounded or receiving automated input, preventing screenshot occlusion and swallowed clicks; automatically restores visibility on manual foreground click or keypress.

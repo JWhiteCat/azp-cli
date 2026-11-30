@@ -144,6 +144,25 @@ def _test_exe_discovery_and_cli_args() -> None:
         assert "--devtools" in args
         assert args[args.index("--debug-port") + 1] == "9222"
         assert "--disable-webgl2" in args
+        assert "--hide-floating-ball" in args
+
+        cfg_no_hide = cloud.CloudConfig(exe=dist_exe, hide_floating_ball=False, repo_root=tmpdir)
+        args_no_hide = cfg_no_hide.build_cli_args()
+        assert "--hide-floating-ball" not in args_no_hide
+
+        old_hide = os.environ.get("AZP_CLOUD_HIDE_FLOATING_BALL")
+        try:
+            os.environ["AZP_CLOUD_HIDE_FLOATING_BALL"] = "0"
+            assert cloud.CloudConfig.from_env(repo_root=tmpdir).hide_floating_ball is False
+            os.environ["AZP_CLOUD_HIDE_FLOATING_BALL"] = "true"
+            assert cloud.CloudConfig.from_env(repo_root=tmpdir).hide_floating_ball is True
+            os.environ.pop("AZP_CLOUD_HIDE_FLOATING_BALL", None)
+            assert cloud.CloudConfig.from_env(repo_root=tmpdir).hide_floating_ball is True
+        finally:
+            if old_hide is not None:
+                os.environ["AZP_CLOUD_HIDE_FLOATING_BALL"] = old_hide
+            else:
+                os.environ.pop("AZP_CLOUD_HIDE_FLOATING_BALL", None)
 
 
 def _test_vk_and_extended_lparam() -> None:
@@ -357,6 +376,42 @@ def _test_close_lifecycle() -> None:
     assert res2["ok"] is True and res2["was_running"] is False
 
 
+def _test_hide_floating_ball_hot_sync() -> None:
+    assert cloud.WM_APP == 0x8000
+    assert cloud.WM_APP_SET_HIDE_FLOATING_BALL == 0x8001
+
+    posted: List[Tuple[int, int, int, int]] = []
+    gw = _make_fake_gw()
+
+    cb_hide = cloud.CloudBackend(
+        cloud.CloudConfig(hide_floating_ball=True),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
+        _find_window_fn=lambda: gw,
+        _sleep_fn=lambda _: None,
+    )
+    reused = cb_hide.launch(reuse_existing=True)
+    assert reused.hwnd == gw.hwnd
+    assert posted == [(gw.hwnd, cloud.WM_APP_SET_HIDE_FLOATING_BALL, 1, 0)]
+
+    posted.clear()
+    cb_show = cloud.CloudBackend(
+        cloud.CloudConfig(hide_floating_ball=False),
+        _post_message_fn=lambda h, m, w, lp: (posted.append((h, m, w, lp)) or True),
+        _find_window_fn=lambda: gw,
+        _sleep_fn=lambda _: None,
+    )
+    cb_show.launch(reuse_existing=True)
+    assert posted == [(gw.hwnd, cloud.WM_APP_SET_HIDE_FLOATING_BALL, 0, 0)]
+
+    posted.clear()
+    assert cb_show.set_hide_floating_ball(True) is True
+    assert cb_show.set_hide_floating_ball(False) is True
+    assert posted == [
+        (gw.hwnd, cloud.WM_APP_SET_HIDE_FLOATING_BALL, 1, 0),
+        (gw.hwnd, cloud.WM_APP_SET_HIDE_FLOATING_BALL, 0, 0),
+    ]
+
+
 def _test_cli_parsing() -> None:
     parser = azp_cli.build_parser()
 
@@ -387,6 +442,16 @@ def _test_cli_parsing() -> None:
 
     a3 = parser.parse_args(["cloud", "launch", "--url", "manjuu", "--width", "1280", "--height", "720", "--wait", "15"])
     assert a3.cmd == "cloud" and a3.cloud_cmd == "launch" and a3.wait == 15.0
+    assert azp_cli._build_cloud_config(a3).hide_floating_ball is True
+
+    a3_no_hide = parser.parse_args(["cloud", "launch", "--no-hide-floating-ball"])
+    assert azp_cli._build_cloud_config(a3_no_hide).hide_floating_ball is False
+
+    a3_global_no_hide = parser.parse_args(["--backend", "cloud", "--no-cloud-hide-floating-ball", "status"])
+    assert azp_cli._build_cloud_config(a3_global_no_hide).hide_floating_ball is False
+
+    a3_sub_override = parser.parse_args(["--no-cloud-hide-floating-ball", "cloud", "launch", "--hide-floating-ball"])
+    assert azp_cli._build_cloud_config(a3_sub_override).hide_floating_ball is True
 
     a4 = parser.parse_args(["cloud", "status"])
     assert a4.cmd == "cloud" and a4.cloud_cmd == "status"
@@ -437,10 +502,13 @@ const vm = require("vm");
 
 const policySrc = fs.readFileSync(process.argv[1], "utf8");
 
-function makeSandbox(nativeRequestPointerLock) {
+function makeSandbox(nativeRequestPointerLock, options = {}) {
     let now = 1000;
     const listeners = new Map();
+    const docListeners = new Map();
     const dispatched = [];
+    const attrs = new Set();
+    const headChildren = [];
 
     function Document() {}
     Document.prototype = {};
@@ -456,8 +524,33 @@ function makeSandbox(nativeRequestPointerLock) {
     videoEl.getBoundingClientRect = () => ({ width: 1280, height: 720 });
     videoEl.dispatchEvent = (ev) => { dispatched.push(ev); return true; };
 
+    const docEl = {
+        toggleAttribute(name, force) {
+            if (force === undefined) {
+                if (attrs.has(name)) { attrs.delete(name); return false; }
+                attrs.add(name); return true;
+            }
+            if (force) { attrs.add(name); return true; }
+            attrs.delete(name); return false;
+        },
+        hasAttribute(name) { return attrs.has(name); },
+        appendChild(node) { headChildren.push(node); return node; },
+    };
+    const headEl = {
+        children: headChildren,
+        appendChild(node) { headChildren.push(node); return node; },
+    };
+
     const doc = Object.create(Document.prototype);
     doc.pointerLockElement = null;
+    doc.readyState = options.readyState ?? "complete";
+    doc.head = options.noHeadInitially ? null : headEl;
+    doc.documentElement = options.noDocElInitially ? null : docEl;
+    doc.createElement = (tag) => ({ tagName: tag.toUpperCase(), textContent: "" });
+    doc.addEventListener = (type, fn) => {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+    };
     doc.getElementById = (id) => (id === "WelinkGameVideo" ? videoEl : null);
     doc.querySelectorAll = () => [videoEl];
 
@@ -508,7 +601,11 @@ function makeSandbox(nativeRequestPointerLock) {
     }
 
     return {
-        win, doc, videoEl, dispatched, fire,
+        win, doc, docEl, headEl, headChildren, attrs, videoEl, dispatched, fire,
+        fireDoc(type) {
+            for (const fn of docListeners.get(type) || []) fn({ type });
+        },
+        isHidden() { return attrs.has("data-azp-hide-floating-ball"); },
         advance(ms) { now += ms; return now; },
         getNow() { return now; },
     };
@@ -603,7 +700,7 @@ function makeSandbox(nativeRequestPointerLock) {
 
         // Automated click blocks pointer lock; automated pointerdown+mousedown do NOT re-allow it
         env.advance(10);
-        env.win.__azpShellExpect(830, 440);
+        env.win.__azpShellExpect(830, 440, 0, 0, true);
         const tsPress = env.getNow();
         env.fire("pointerdown", { clientX: 830, clientY: 440, timeStamp: tsPress });
         env.fire("mousedown", { clientX: 830, clientY: 440, timeStamp: tsPress });
@@ -677,6 +774,77 @@ function makeSandbox(nativeRequestPointerLock) {
         assert.strictEqual(res.prevented, true);
     }
 
+    // 6. Floating ball & latency badge auto-hide lifecycle + style selectors + DOMContentLoaded deferral
+    {
+        const env = makeSandbox(() => Promise.resolve(), {
+            readyState: "loading",
+            noHeadInitially: true,
+            noDocElInitially: true,
+        });
+        // Before DOMContentLoaded, enabling hideFloatingBall is safe even with null head/documentElement
+        env.win.__azpShellSetHideFloatingBall(true);
+        assert.strictEqual(env.headChildren.length, 0);
+
+        // Once DOMContentLoaded fires, style is injected once and attribute is applied immediately
+        env.doc.head = env.headEl;
+        env.doc.documentElement = env.docEl;
+        env.doc.readyState = "interactive";
+        env.fireDoc("DOMContentLoaded");
+        assert.strictEqual(env.headChildren.length, 1);
+        const cssText = env.headChildren[0].textContent;
+        assert.ok(cssText.includes('img[alt="悬浮球"]'), cssText);
+        assert.ok(cssText.includes("#gameVideo ~ div:has(svg):not(:has(input, textarea, button))"), cssText);
+        assert.ok(cssText.includes('button[aria-label="游戏菜单"]'), cssText);
+        assert.ok(cssText.includes("#game-video ~ div:has(svg):not(:has(input, textarea, button))"), cssText);
+        assert.ok(cssText.includes("visibility: hidden !important; pointer-events: none !important;"), cssText);
+        assert.strictEqual(env.isHidden(), true);
+
+        // Foreground manual physical click restores visibility immediately
+        env.advance(10);
+        env.fire("pointerdown", { clientX: 200, clientY: 300 });
+        env.fire("mousedown", { clientX: 200, clientY: 300 });
+        assert.strictEqual(env.isHidden(), false);
+
+        // Switching to background re-hides automatically
+        env.win.__azpShellSetForeground(false);
+        assert.strictEqual(env.isHidden(), true);
+
+        // Returning to foreground without automated input keeps restored state
+        env.win.__azpShellSetForeground(true);
+        assert.strictEqual(env.isHidden(), false);
+
+        // Automated input re-hides even while foregrounded
+        env.advance(10);
+        env.win.__azpShellExpect(500, 400, 0, 0, true);
+        const tsAuto = env.getNow();
+        env.fire("pointerdown", { clientX: 500, clientY: 400, timeStamp: tsAuto });
+        env.fire("mousedown", { clientX: 500, clientY: 400, timeStamp: tsAuto });
+        assert.strictEqual(env.isHidden(), true);
+
+        // Unconsumed non-press expect (mouseMoved/mouseReleased) at same coords must NOT swallow physical click
+        env.advance(10);
+        env.win.__azpShellExpect(500, 400); // press=false
+        env.advance(5);
+        env.fire("pointerdown", { clientX: 500, clientY: 400 });
+        assert.strictEqual(env.isHidden(), false);
+
+        // Automated keydown re-hides; foreground physical keydown restores
+        env.advance(10);
+        env.win.__azpShellExpect();
+        env.fire("keydown");
+        assert.strictEqual(env.isHidden(), true);
+        env.advance(10);
+        env.fire("keydown");
+        assert.strictEqual(env.isHidden(), false);
+
+        // Hot-disabling hideFloatingBall forces visible even in background / after automation
+        env.win.__azpShellSetForeground(false);
+        assert.strictEqual(env.isHidden(), true);
+        env.win.__azpShellSetHideFloatingBall(false);
+        assert.strictEqual(env.isHidden(), false);
+        assert.strictEqual(env.headChildren.length, 1); // style injected only once
+    }
+
     console.log("CLOUD_POLICY_JS_TESTS_PASSED");
 })().catch((err) => {
     console.error(err);
@@ -698,6 +866,7 @@ def run_tests() -> None:
     _test_coord_scaling_and_mouse_messages()
     _test_active_backend_dispatch_and_capture()
     _test_close_lifecycle()
+    _test_hide_floating_ball_hot_sync()
     _test_cli_parsing()
     _test_cloud_policy_js()
     print("ALL_CLOUD_TESTS_PASSED")
