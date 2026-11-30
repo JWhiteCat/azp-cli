@@ -86,7 +86,9 @@ python azp.py nav-goto --name wolf_north --start 352 585 --goal 630 530 --max-le
 
 # 4. Live 3D viewport perception: Tab exploration sonar, floating distance icons, [F] prompt OCR, and optional ONNX YOLO / hybrid CV
 python azp.py tab-scan                # triggers in-game Tab sonar scan and detects revealed 3D chest/challenge/wumi/egg markers + steer_dx
-python azp.py tab-loot --steps 10 --kinds chest wumi  # closed-loop Tab-sonar marker chaser (turn-in-place when |err_x|>360, auto-dismiss reward popup, clears aggroed mobs, never presses G)
+python azp.py tab-loot --steps 10 --kinds chest wumi  # closed-loop Tab-sonar marker chaser (5s sonar cooldown, 720p steer damping, behind-camera 180° turn, elevated climb / curb mount-hop, auto-puzzle & combat, never presses G)
+python azp.py sweep-area --hops 4 --hop-sec 4.5       # multi-hop aerial sweeper combining fly-bearing + tab-loot + hunt-pois across a subregion (never presses G)
+python azp.py --backend cloud cloud reconnect --timeout 75  # recover from CloudShell idle disconnect (code=1020 -> 开始游戏 -> 开始旅程)
 python azp.py hud-markers             # detects chest/challenge/wumi/egg icons + OCRs distance (m) & steer_dx
 python azp.py read-f                  # OCRs active [F] prompt bar and classifies chest/facility/star_vein/challenge/gather
 python azp.py yolo-detect             # runs optional models/azp_yolo.onnx (zero PyTorch) or hybrid CV/template fallback

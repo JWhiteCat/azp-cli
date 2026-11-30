@@ -415,6 +415,12 @@ def _test_cli_parsing() -> None:
     a12 = parser.parse_args(["--backend", "cloud", "walk", "--dir", "a", "--sec", "1.0"])
     assert a12.cmd == "walk" and a12.sprint is False
 
+    a13 = parser.parse_args(["cloud", "reconnect", "--timeout", "60"])
+    assert a13.cmd == "cloud" and a13.cloud_cmd == "reconnect" and a13.timeout == 60.0
+
+    a14 = parser.parse_args(["--backend", "cloud", "sweep-area", "--hops", "3", "--bearings", "0", "120", "240"])
+    assert a14.cmd == "sweep-area" and a14.hops == 3 and a14.bearings == [0.0, 120.0, 240.0]
+
 
 def _test_cloud_policy_js() -> None:
     policy_path = os.path.join(ROOT, "CloudShell", "scripts", "cloud_policy.js")

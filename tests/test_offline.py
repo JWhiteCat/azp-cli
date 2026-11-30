@@ -367,6 +367,8 @@ def run_tests() -> None:
     skipped = [(45.0, 32.0)]
     assert poi_hunter._is_poi_skipped({"bearing_deg": 52.0, "dist_px": 36.0}, skipped) is True
     assert poi_hunter._is_poi_skipped({"bearing_deg": 180.0, "dist_px": 32.0}, skipped) is False
+    assert len(poi_hunter.DEFAULT_SWEEP_BEARINGS) >= 6
+    assert callable(poi_hunter.sweep_area)
 
     # Test HybridDetector fallback + dataset scaffold + prelabel round-trip in temp dir
     hd = detector.HybridDetector(model_path=None)

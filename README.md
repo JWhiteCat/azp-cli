@@ -75,6 +75,7 @@ python azp.py cloud launch                                  # 启动官方《云
 python azp.py cloud launch --width 1920 --height 1080       # 以 1080p 启动（2K+ 屏/100% 缩放推荐，与 720p 无缝兼容）
 python azp.py cloud launch --url 163 --width 1280 --height 720  # 切换网易云游戏或自定义 URL
 python azp.py cloud status                                  # 查看容器进程、截屏耗时、HUD/红点/小地图状态
+python azp.py cloud reconnect --timeout 75                  # 一键从挂机断线（code=1020 -> 开始游戏 -> 开始旅程）自动恢复至大世界 HUD
 python azp.py --backend cloud snap --out snaps/cloud.png    # 纯后台 PrintWindow 截屏
 python azp.py --backend cloud click 960 540                 # 1920x1080 逻辑坐标自动缩放到物理客户区后台点击
 python azp.py --backend cloud turn --dx 360                 # MK_XBUTTON2 协议后台旋转 3D 视角
@@ -99,7 +100,8 @@ python azp.py fly-bearing 85 --sec 4.0 --climb 3.5 --land   # 3D 自由飞行导
 python azp.py land                                          # 从高空安全按 Ctrl 降落至触地后再按 T 下坐骑（零坠伤）
 python azp.py hunt-pois --steps 12 --idle-sec 15            # 闭环小地图 POI 自动清扫（遇崖切飞行、周期 Tab 扫描、不可达跳过、自动解谜/建设施/战斗拾取，动键鼠 ~30ms 让权）
 python azp.py tab-scan                                      # 触发游戏内 Tab 探索声呐扫描，输出 3D 悬浮图标（宝箱/挑战/乌咪/奇波蛋）及转向 steer_dx
-python azp.py tab-loot --steps 10 --kinds chest wumi        # 基于 Tab 声呐的闭环 3D 悬浮标追踪拾取（自动清怪/防绕圈/关闭获得弹窗，不按 G 抓奇波）
+python azp.py tab-loot --steps 10 --kinds chest wumi        # 基于 Tab 声呐的闭环 3D 悬浮标追踪拾取（5s 声呐冷却/720p 转向阻尼/背后 180° 回头/高台飞行攀爬/矮坎跳跃脱困，不按 G 抓奇波）
+python azp.py sweep-area --hops 4 --hop-sec 4.5             # 多跳空中网格清扫：串联 fly-bearing + tab-loot + hunt-pois 自动扫荡子区域（不按 G 抓奇波）
 python azp.py nav-plan --name sprout_valley --start 820 540 --goal 1386 241 --clearance-weight 1.0 --preview snaps/plan.png --show-clearance  # EDT 净空走廊加权规划与净空可视化预览
 python azp.py nav-obstacle nogo-add --name sprout_valley --id cliff_a --nogo-mode ground --poly 900 400 980 400 980 480 900 480 --reason cliff  # 添加静态多边形禁行区
 python azp.py nav-obstacle nogo-del --name sprout_valley --id cliff_a                    # 删除指定 ID 的静态禁行区
