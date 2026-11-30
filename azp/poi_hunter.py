@@ -72,8 +72,15 @@ def _handle_anomaly_recovery(gw: GameWindow, state: _HuntState, entry: Dict[str,
     if rec.get("executed") in ("closed_build_panel", "built_and_closed", "cancelled_dialog"):
         state.skip_f_once = True
     if not vision.check_hud_state(capture_client(gw=gw))["in_world_hud"]:
-        rewards.dismiss_reward(clicks=2)
-        ctl.tap("esc", hold=0.06, after=0.5)
+        hud_after = vision.check_hud_state(capture_client(gw=gw))
+        if float(hud_after.get("hp_bright_ratio", 0.0)) > 0.35:
+            # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar;
+            # tap T to dismount instead of Esc (which would open the pause menu).
+            ctl.tap("t", hold=0.06, after=0.7)
+            entry["dismounted"] = True
+        else:
+            rewards.dismiss_reward(clicks=2)
+            ctl.tap("esc", hold=0.06, after=0.5)
 
 
 def _handle_combat_step(
@@ -426,6 +433,13 @@ def tab_loot_loop(
                 break
 
             if not hud["in_world_hud"]:
+                if float(hud.get("hp_bright_ratio", 0.0)) > 0.35:
+                    # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar;
+                    # dismount with T instead of sending Esc (which opens the pause menu).
+                    ctl.tap("t", hold=0.06, after=0.7)
+                    entry["action"] = "dismount_ground"
+                    log.append(entry)
+                    continue
                 if vision.is_reward_popup(img):
                     rewards.dismiss_reward(clicks=2)
                     stats["looted"] += 1
