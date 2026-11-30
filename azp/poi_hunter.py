@@ -405,6 +405,7 @@ def tab_loot_loop(
     prev_target_xy: Optional[tuple[float, float]] = None
     marker_stall_count = 0
     last_tab_ts = 0.0
+    puzzle_failed_here = False
 
     try:
         for step_idx in range(1, max(1, steps) + 1):
@@ -449,11 +450,18 @@ def tab_loot_loop(
                 log.append(entry)
                 continue
 
-            if hud["near_kibo_puzzle"]:
+            if not hud["near_kibo_puzzle"]:
+                puzzle_failed_here = False
+            elif not puzzle_failed_here:
                 from . import nav
 
                 res = nav.solve_puzzle_auto()
-                stats["puzzles"] += 1
+                if res.get("ok"):
+                    stats["puzzles"] += 1
+                    actions.interact_spam(taps=5, interval=0.18)
+                    rewards.dismiss_reward(clicks=2)
+                else:
+                    puzzle_failed_here = True
                 entry["action"] = "solve_puzzle"
                 entry["result"] = res
                 log.append(entry)
