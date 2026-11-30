@@ -544,6 +544,10 @@ class CloudBackend:
         """Send mouse wheel notches (+up/zoom-in, -down/zoom-out) using screen coords in `lParam`."""
         gw = gw or self.find_window()
         cx, cy = self._resolve_client_xy(x, y, gw=gw, normalized=normalized)
+        # Update hover position first so browser/WebView scroll views target (x, y) reliably
+        if x is not None and y is not None:
+            self.move_to(x, y, normalized=normalized, gw=gw)
+            self._sleep(0.02)
         sx, sy = self._client_to_screen(gw, cx, cy)
         msg = WM_MOUSEHWHEEL if horizontal else WM_MOUSEWHEEL
         wparam = make_wheel_wparam(int(delta) * WHEEL_DELTA, self._held_buttons)

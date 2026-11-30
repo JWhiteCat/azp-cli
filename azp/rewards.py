@@ -29,11 +29,12 @@ def dismiss_reward(clicks: int = 2, interval: float = 0.7) -> Dict[str, object]:
     return {"ok": True, "clicks": clicks}
 
 
-def claim_valley_treasure(lv_clicks: int = 2) -> Dict[str, object]:
+def claim_valley_treasure(lv_clicks: int = 2, scroll_pages: int = 1) -> Dict[str, object]:
     """Open M -> 探索度 (1850, 815) -> 山谷秘藏 (1200, 801) -> claim unlocked milestone rewards.
 
-    Clicks the left-hand level badge column (x=1390) across all 4 visible rows (y=415, 585, 760, 935)
-    so scrolled higher levels (e.g., Lv.5+) are claimed without accidentally opening reward item tooltips (x>=1520).
+    Clicks the left-hand level badge column (x=1390) across visible rows (y=415, 585, 760, 935)
+    without opening reward item tooltips (x>=1520), then scrolls down over (1450, 650) to claim
+    higher levels (Lv.6+) that sit below the initial viewport.
     """
     gw = focus_game()
     ctl.tap("m", hold=0.06, after=1.0)
@@ -42,17 +43,27 @@ def claim_valley_treasure(lv_clicks: int = 2) -> Dict[str, object]:
     ctl.mouse_click_client(1200, 801, gw=gw)
     time.sleep(0.9)
     row_ys = (415, 585, 760, 935)
-    for _ in range(max(1, lv_clicks)):
-        for ry in row_ys:
-            ctl.mouse_click_client(1390, ry, gw=gw)
-            time.sleep(0.65)
-            ctl.mouse_click_client(960, 950, gw=gw)
-            time.sleep(0.4)
+    for page in range(max(1, scroll_pages + 1)):
+        if page > 0:
+            # Focus scroll container and wheel down to reveal Lv.6+ rows
+            ctl.mouse_click_client(1450, 650, gw=gw)
+            time.sleep(0.15)
+            for _ in range(18):
+                ctl.mouse_scroll(-12, x=1450, y=650, gw=gw)
+                time.sleep(0.06)
+            time.sleep(0.35)
+        ys = row_ys if page == 0 else (415, 600, 760)
+        for _ in range(max(1, lv_clicks)):
+            for ry in ys:
+                ctl.mouse_click_client(1390, ry, gw=gw)
+                time.sleep(0.65)
+                ctl.mouse_click_client(960, 950, gw=gw)
+                time.sleep(0.4)
     ctl.mouse_click_client(1865, 55, gw=gw)
     time.sleep(0.55)
     for _ in range(2):
         ctl.tap("esc", hold=0.06, after=0.55)
-    return {"ok": True, "panel": "valley_treasure", "clicks": lv_clicks}
+    return {"ok": True, "panel": "valley_treasure", "clicks": lv_clicks, "scroll_pages": scroll_pages}
 
 
 def claim_journal_rewards(
@@ -165,9 +176,13 @@ def build_booster_facility(wait_after: float = 4.2) -> Dict[str, object]:
     img = capture_client(gw=gw)
     hud = vision.check_hud_state(img)
     if hud["in_world_hud"]:
-        ctl.tap("f", hold=0.06, after=1.15)
-        img = capture_client(gw=gw)
-        hud = vision.check_hud_state(img)
+        # Retry F up to 3 times if a nearby gatherable (e.g. 灌木) occupies slot #1 above 建造
+        for _ in range(3):
+            ctl.tap("f", hold=0.06, after=1.15)
+            img = capture_client(gw=gw)
+            hud = vision.check_hud_state(img)
+            if not hud["in_world_hud"] or not hud["has_interact_f"]:
+                break
 
     if vision.is_confirm_dialog(img):
         ctl.mouse_click_client(1245, 660, gw=gw)

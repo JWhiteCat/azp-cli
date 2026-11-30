@@ -137,13 +137,25 @@ def frame_diff(img1: Image.Image, img2: Image.Image, roi: Tuple[int, int, int, i
     return float(np.mean(np.abs(a - b)))
 
 
+def is_reward_popup(img: Image.Image) -> bool:
+    """Detect the dark-backdrop centered '获得' (Item Obtained) radial spotlight popup."""
+    arr = _norm_arr(img)
+    top_mean = float(arr[80:280, 200:1720].mean())
+    bot_mean = float(arr[820:1070, 80:1840].mean())
+    ctr_mean = float(arr[440:640, 820:1100].mean())
+    return (top_mean < 55.0) and (bot_mean < 55.0) and (ctr_mean > 125.0) and ((ctr_mean - top_mean) > 80.0)
+
+
 def is_loading_screen(img: Image.Image) -> bool:
-    """Detect solid black/white transitions OR AzurPromilia's dark navy bottom loading banner."""
+    """Detect solid black/white transitions OR AzurPromilia's dark navy/cream bottom loading banner."""
     arr = _norm_arr(img)
     mean_v = float(arr.mean())
     std_v = float(arr.std())
     if (mean_v < 18.0 and std_v < 25.0) or (mean_v > 235.0 and std_v < 25.0):
         return True
+    # Centered '获得' reward spotlight has a dark vignette bottom banner but is NOT a loading screen
+    if is_reward_popup(img):
+        return False
     # AzurPromilia loading screen has either:
     # 1) Dark-navy (blue-dominant) night tip banner, OR
     # 2) Bright warm-cream daytime tip banner at y=810..1075
@@ -151,7 +163,7 @@ def is_loading_screen(img: Image.Image) -> bool:
     bot_rgb = bot.mean(axis=(0, 1))
     bot_mean = float(bot_rgb.mean())
     bot_std = float(bot.std())
-    dark_navy = bot_mean < 42.0 and bot_std < 22.0 and float(bot_rgb[2]) >= float(bot_rgb[1])
+    dark_navy = bot_mean < 42.0 and bot_std < 26.0 and float(bot_rgb[2]) >= float(bot_rgb[1])
     day_cream = bot_mean > 220.0 and bot_std < 22.0
     return dark_navy or day_cream
 
@@ -252,19 +264,26 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     above_bright = float(((hp_above[:, :, 0] > 180) & (hp_above[:, :, 1] > 180) & (hp_above[:, :, 2] > 180)).mean())
     below_bright = float(((hp_below[:, :, 0] > 180) & (hp_below[:, :, 1] > 180) & (hp_below[:, :, 2] > 180)).mean())
     hp_contrast = float(hp_strip.mean()) - 0.5 * (float(hp_above.mean()) + float(hp_below.mean()))
-    hp_bar_valid = (hp_bright > 0.14) and (hp_contrast > 24.0) and (max(above_bright, below_bright) < 0.42)
 
     # 2. Combat Q-skill slot bottom-right (y=942..1038, x=1600..1696) OR bottom-center G Star-Bond card slot
     # (y=972..1025, x=1158..1202). Both are absent in Home Ranch; checking G card keeps in_world_hud=True during
-    # flying/mounted flight when the Q combat slot is hidden over smooth sky/water.
+    # flying/mounted flight when the Q combat slot is hidden over smooth sky/water, and also rescues bright white
+    # stone/snow backgrounds behind the HP bar (where gcard_std > 42 vs < 10 on cream menus like 山谷秘藏).
     q_slot = arr[942:1038, 1600:1696]
     skill_std = float(q_slot.std())
+    q_luma_std = float(q_slot.mean(axis=2).std())
     gcard_slot = arr[972:1025, 1158:1202]
     gcard_std = float(gcard_slot.std())
     open_world_controls = (skill_std > 28.0) or (gcard_std > 32.0)
 
-    # 3. Loading check
-    loading = is_loading_screen(img)
+    hp_bar_valid = (
+        (hp_bright > 0.14) and (hp_contrast > 24.0) and (max(above_bright, below_bright) < 0.42)
+    ) or (
+        (hp_bright > 0.40) and (gcard_std > 42.0) and (q_luma_std > 28.0)
+    )
+
+    # 3. Loading check (a valid open-world HP bar cannot coexist with a loading screen)
+    loading = (not hp_bar_valid) and is_loading_screen(img)
 
     # 4. Enemy red HP bars: strict horizontal bright-red thin bar detector in central/top-boss viewport
     # Starts at y=80 (not 150) so top-center World Boss HP bars (y~88..108, e.g. 钻山蜥) are detected too.
@@ -304,7 +323,15 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     shift_lbl = arr[1030:1054, 1814:1882]
     space_lbl_w = float(((space_lbl[:, :, 0] > 185) & (space_lbl[:, :, 1] > 185) & (space_lbl[:, :, 2] > 185)).mean())
     shift_lbl_w = float(((shift_lbl[:, :, 0] > 185) & (shift_lbl[:, :, 1] > 185) & (shift_lbl[:, :, 2] > 185)).mean())
-    is_flying = in_world_hud and (
+    # Guard against stale post-dismount right-hand [Ctrl] hints or bright rocks over [Ctrl]/E/R:
+    # on ground, BOTH the combat Q slot ("Q" caption 0.018..0.20) AND ground-only "Shift" caption
+    # at x=1510..1580 (0.030..0.22 on ground vs 0.000 during flight) are active.
+    q_lbl = arr[1030:1054, 1632:1664]
+    q_lbl_w = float(((q_lbl[:, :, 0] > 185) & (q_lbl[:, :, 1] > 185) & (q_lbl[:, :, 2] > 185)).mean())
+    gshift_lbl = arr[1030:1054, 1510:1580]
+    gshift_lbl_w = float(((gshift_lbl[:, :, 0] > 185) & (gshift_lbl[:, :, 1] > 185) & (gshift_lbl[:, :, 2] > 185)).mean())
+    ground_combat_bar = (q_luma_std > 28.0) and (0.018 <= q_lbl_w <= 0.20) and (0.030 <= gshift_lbl_w <= 0.22)
+    is_flying = in_world_hud and (not ground_combat_bar) and (
         (ctrl_white > 0.18) or ((0.055 <= space_lbl_w <= 0.145) and (0.045 <= shift_lbl_w <= 0.135))
     )
 
