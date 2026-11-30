@@ -59,6 +59,8 @@ from .cloud_protocol import (
     MK_XBUTTON2,
     MOUSE_BUTTON_SPECS,
     WHEEL_DELTA,
+    WM_APP,
+    WM_APP_SET_HIDE_FLOATING_BALL,
     WM_CHAR,
     WM_CLOSE,
     WM_KEYDOWN,
@@ -196,13 +198,25 @@ class CloudBackend:
                 raise
             return self.launch(wait_timeout=wait_timeout, reuse_existing=False)
 
+    def set_hide_floating_ball(self, hide: bool = True, gw: Optional[GameWindow] = None) -> bool:
+        """Hot-toggle floating ball & latency badge auto-hide on a running CloudShell via ``WM_APP + 1``."""
+        gw = gw or self.find_window(auto_launch=False)
+        return self._post(gw.hwnd, WM_APP_SET_HIDE_FLOATING_BALL, 1 if hide else 0, 0)
+
     def launch(self, wait_timeout: float = 30.0, reuse_existing: bool = True) -> GameWindow:
-        """Spawn `azp-cloud.exe` detached and wait until its `Azp.CloudShell` window appears."""
+        """Spawn `azp-cloud.exe` detached and wait until its `Azp.CloudShell` window appears.
+
+        When `reuse_existing=True` and a shell window is already running, hot-syncs the
+        `hide_floating_ball` toggle via `WM_APP + 1` without restarting the cloud session.
+        """
         if reuse_existing:
             try:
-                return self.find_window(auto_launch=False)
+                gw = self.find_window(auto_launch=False)
             except RuntimeError:
-                pass
+                gw = None
+            if gw is not None:
+                self.set_hide_floating_ball(self.config.hide_floating_ball, gw=gw)
+                return gw
 
         exe = self.config.resolve_exe()
         if not exe:
@@ -697,6 +711,7 @@ class CloudBackend:
             "configured_size": [self.config.width, self.config.height],
             "user_data_dir": os.path.abspath(str(self.config.user_data_dir)),
             "log_file": os.path.abspath(str(self.config.log_file)),
+            "hide_floating_ball": self.config.hide_floating_ball,
             "running": False,
         }
         try:
@@ -754,6 +769,8 @@ __all__ = [
     "URL_PRESETS",
     "WHEEL_DELTA",
     "WINDOW_CLASS",
+    "WM_APP",
+    "WM_APP_SET_HIDE_FLOATING_BALL",
     "WM_CHAR",
     "WM_CLOSE",
     "WM_KEYDOWN",

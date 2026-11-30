@@ -91,6 +91,7 @@ def cmd_cloud(args: argparse.Namespace) -> None:
                 "url": cb.config.url,
                 "exe": cb.config.resolve_exe(),
                 "user_data_dir": os.path.abspath(str(cb.config.user_data_dir)),
+                "hide_floating_ball": cb.config.hide_floating_ball,
             }
         )
         return
@@ -189,6 +190,12 @@ def register_parsers(sub: argparse._SubParsersAction) -> None:
     cl.add_argument("--devtools", action="store_true", help="Open WebView2 DevTools")
     cl.add_argument("--debug-port", type=int, default=None, help="Remote debugging port")
     cl.add_argument("--disable-webgl2", action="store_true", help="Disable WebGL2 inside CloudShell")
+    cl.add_argument(
+        "--hide-floating-ball",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Auto-hide cloud gaming floating ball & latency badge during background/automation (default: enabled; hot-toggles running shell)",
+    )
     cl.add_argument("--wait", type=float, default=30.0, help="Seconds to wait for window creation")
     cl.add_argument("--no-reuse", action="store_true", help="Spawn a new instance instead of reusing existing window")
     cl.set_defaults(func=cmd_cloud)

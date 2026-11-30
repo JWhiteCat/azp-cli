@@ -25,6 +25,9 @@ WM_MOUSEWHEEL = 0x020A
 WM_XBUTTONDOWN = 0x020B
 WM_XBUTTONUP = 0x020C
 WM_MOUSEHWHEEL = 0x020E
+WM_APP = 0x8000
+# Matches CloudShell ShellWindow::kMsgSetHideFloatingBall (WM_APP + 1; wParam != 0 enables)
+WM_APP_SET_HIDE_FLOATING_BALL = WM_APP + 1
 
 # Mouse key state flags (wParam)
 MK_LBUTTON = 0x0001
@@ -257,6 +260,8 @@ __all__ = [
     "MK_XBUTTON2",
     "MOUSE_BUTTON_SPECS",
     "WHEEL_DELTA",
+    "WM_APP",
+    "WM_APP_SET_HIDE_FLOATING_BALL",
     "WM_CHAR",
     "WM_CLOSE",
     "WM_KEYDOWN",

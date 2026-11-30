@@ -73,6 +73,12 @@ def _build_cloud_config(args: argparse.Namespace) -> CloudConfig:
         overrides["devtools"] = True
     if getattr(args, "disable_webgl2", False) or getattr(args, "cloud_disable_webgl2", False):
         overrides["disable_webgl2"] = True
+    sub_hide_ball = getattr(args, "hide_floating_ball", None)
+    global_hide_ball = getattr(args, "cloud_hide_floating_ball", None)
+    if sub_hide_ball is not None:
+        overrides["hide_floating_ball"] = bool(sub_hide_ball)
+    elif global_hide_ball is not None:
+        overrides["hide_floating_ball"] = bool(global_hide_ball)
     if getattr(args, "cloud_auto_launch", False):
         overrides["auto_launch"] = True
     if inject_list:
@@ -118,6 +124,12 @@ def add_global_cloud_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cloud-devtools", action="store_true", help="Open WebView2 DevTools when launching CloudShell")
     parser.add_argument("--cloud-debug-port", type=int, default=None, help="Enable WebView2 remote debugging port")
     parser.add_argument("--cloud-disable-webgl2", action="store_true", help="Disable WebGL2 inside CloudShell (optional compatibility switch)")
+    parser.add_argument(
+        "--cloud-hide-floating-ball",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Auto-hide cloud gaming floating ball & latency badge with click-through during background/automation (default: enabled)",
+    )
     parser.add_argument("--cloud-inject", action="append", default=None, help="Repeatable JS file injected into CloudShell on document creation")
     parser.add_argument("--cloud-auto-launch", action="store_true", help="Automatically launch azp-cloud.exe if window is not running")
     parser.add_argument("--cloud-camera-scale", type=float, default=None, help="Multiplier for relative 3D camera movement in cloud mode (default 1.0)")

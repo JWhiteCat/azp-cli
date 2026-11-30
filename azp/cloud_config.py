@@ -125,6 +125,7 @@ class CloudConfig:
     devtools: bool = False
     debug_port: Optional[int] = None
     disable_webgl2: bool = False
+    hide_floating_ball: bool = True
     auto_launch: bool = False
     camera_px_per_deg: float = DEFAULT_CAMERA_PX_PER_DEG
     camera_scale: float = 1.0
@@ -158,6 +159,7 @@ class CloudConfig:
             "devtools": _env_bool("AZP_CLOUD_DEVTOOLS", False),
             "debug_port": _env_int("AZP_CLOUD_DEBUG_PORT", None),
             "disable_webgl2": _env_bool("AZP_CLOUD_DISABLE_WEBGL2", False),
+            "hide_floating_ball": _env_bool("AZP_CLOUD_HIDE_FLOATING_BALL", True),
             "auto_launch": _env_bool("AZP_CLOUD_AUTO_LAUNCH", False),
             "camera_scale": _env_float("AZP_CLOUD_CAMERA_SCALE", 1.0),
         }
@@ -195,6 +197,8 @@ class CloudConfig:
             args.extend(["--debug-port", str(int(self.debug_port))])
         if self.disable_webgl2:
             args.append("--disable-webgl2")
+        if self.hide_floating_ball:
+            args.append("--hide-floating-ball")
         return args
 
 
