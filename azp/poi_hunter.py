@@ -209,8 +209,8 @@ def _handle_poi_movement(
             return "poi_unreachable"
         return None
 
-    if state.stalled_streak >= 1 and allow_fly and dist_px >= 28.0:
-        # Escalate over cliff/rock obstruction via step-back + W+Space 3D flight (skip if already right next to POI)
+    if state.stalled_streak >= 1 and allow_fly and dist_px >= 16.0:
+        # Escalate over cliff/rock/ledge obstruction via step-back + W+Space 3D flight
         back_deg = (bearing + 180.0) % 360.0
         nav.approach_poi(
             target_bearing=back_deg,
@@ -484,7 +484,7 @@ def tab_loot_loop(
             if hud["has_interact_f"]:
                 f_info = ocr_tpl.read_interact_prompt(img)
                 cat = str(f_info.get("category", "unknown"))
-                if cat != "built_facility":
+                if cat not in ("built_facility", "gather"):
                     actions.interact_spam(taps=5, interval=0.18)
                     rewards.dismiss_reward(clicks=2)
                     stats["looted"] += 1
@@ -566,11 +566,15 @@ def tab_loot_loop(
                     log.append(entry)
                     break
                 if ty < 340.0:
-                    # Elevated target on a cliff/ledge/roof: flight-hop up onto it
+                    # Elevated target on a cliff/ledge/roof: step back from rock face before mounting,
+                    # then climb with W+Space and land cleanly on top.
+                    from . import nav
+
+                    ctl.hold_keys(["s"], duration=0.65)
                     ctl.tap("t", hold=0.06, after=0.45)
-                    ctl.hold_keys(["space"], duration=2.2)
-                    ctl.hold_keys(["w", "space"], duration=1.8)
-                    ctl.tap("t", hold=0.06, after=0.7)
+                    ctl.hold_keys(["w", "space"], duration=3.0)
+                    ctl.hold_keys(["w"], duration=1.2)
+                    nav.land_from_flight(max_sec=6.0, dismount=True)
                     stats["climbs"] += 1
                     entry["action"] = "climb_to_marker"
                 else:
