@@ -213,6 +213,13 @@ LRESULT ShellWindow::handleMessage(UINT msg, WPARAM wparam, LPARAM lparam)
     }
 
     switch (msg) {
+    case kMsgSetHideFloatingBall:
+        options_.hide_floating_ball = (wparam != 0);
+        if (input_) {
+            input_->SetHideFloatingBall(options_.hide_floating_ball);
+        }
+        return 0;
+
     case WM_SETFOCUS:
         if (controller_) {
             controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
@@ -360,6 +367,7 @@ void ShellWindow::onControllerCreated(HRESULT result, ICoreWebView2Controller* c
     injectScripts();
     subscribeEvents();
     input_->Attach(webview_.Get());
+    input_->SetHideFloatingBall(options_.hide_floating_ball);
     updateForeground(GetForegroundWindow());
 
     if (GetFocus() == hwnd_) {

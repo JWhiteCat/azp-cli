@@ -192,9 +192,23 @@ void InputBridge::SetForeground(bool foreground)
     SyncPageState();
 }
 
+void InputBridge::SetHideFloatingBall(bool hide)
+{
+    if (hide_floating_ball_ == hide) {
+        return;
+    }
+    hide_floating_ball_ = hide;
+    log::Info("hide_floating_ball={}", hide_floating_ball_);
+    SyncPageState();
+}
+
 void InputBridge::SyncPageState()
 {
-    evaluate(std::format("window.__azpShellSetForeground&&window.__azpShellSetForeground({})", foreground_));
+    evaluate(std::format(
+        "window.__azpShellSetForeground&&window.__azpShellSetForeground({});"
+        "window.__azpShellSetHideFloatingBall&&window.__azpShellSetHideFloatingBall({})",
+        foreground_,
+        hide_floating_ball_));
 }
 
 void InputBridge::onMouseButton(int button, bool down, LPARAM lparam)
@@ -362,7 +376,10 @@ void InputBridge::dispatchMouse(std::string_view type, std::string_view button, 
         queue_.pop_back();
     }
 
-    const std::string expect = std::format("window.__azpShellExpect&&window.__azpShellExpect({},{})", pointer_.x, pointer_.y);
+    // Mark mousePressed with press=true so move/release entries at the same coords never mask a physical click
+    const std::string expect = type == "mousePressed"
+        ? std::format("window.__azpShellExpect&&window.__azpShellExpect({},{},0,0,true)", pointer_.x, pointer_.y)
+        : std::format("window.__azpShellExpect&&window.__azpShellExpect({},{})", pointer_.x, pointer_.y);
     queue_.push_back(Command { .method = "Runtime.evaluate", .params = std::format(R"({{"expression":"{}"}})", jsonEscape(expect)), .move = move });
     queue_.push_back(Command { .method = "Input.dispatchMouseEvent", .params = std::move(params), .move = move });
     pump();

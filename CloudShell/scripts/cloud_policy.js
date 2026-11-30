@@ -1,8 +1,10 @@
 // AZP CloudShell page policy: distinguishes automated CDP inputs from physical user inputs.
 // Invoked by the native shell via Runtime.evaluate:
-//   __azpShellExpect(x, y, dx, dy)  register expected mouse event coords (and relative delta) before dispatch;
-//                                   called with no args before keydown
-//   __azpShellSetForeground(bool)   update whether the shell window is currently in the foreground
+//   __azpShellExpect(x, y, dx, dy, press)  register expected mouse event coords (and relative delta, press=true on
+//                                          mousePressed) before dispatch; called with no args before keydown
+//   __azpShellSetForeground(bool)          update whether the shell window is currently in the foreground
+//   __azpShellSetHideFloatingBall(bool)    hide cloud gaming floating ball & latency badge with click-through during
+//                                          background or automated input
 (() => {
     // Keep page visibility active even when minimized so cloud SDK heartbeats don't pause
     for (const [name, value] of [["hidden", false], ["visibilityState", "visible"]]) {
@@ -22,34 +24,84 @@
     const expected = [];
     const expectedKeys = [];
     let foreground = true;
+    let hideFloatingBall = false;
     let lastAutomatedAt = -Infinity;
     let lastPhysicalPressAt = -Infinity;
 
-    window.__azpShellExpect = (x, y, dx = 0, dy = 0) => {
+    // Hide cloud gaming floating ball & network latency badge (simple/detailed) with click-through to game canvas;
+    // use visibility: hidden instead of display: none / opacity to keep layout observers and fade states intact.
+    // Targets both official Manjuu 《云·蓝色星原》 (#gameVideo / img[alt="悬浮球"]) and generic/Hypergryph cloud portals.
+    let floatingBallStyleInjected = false;
+    function ensureFloatingBallStyle() {
+        if (floatingBallStyleInjected) return;
+        const container = document.head || document.documentElement;
+        if (!container || typeof document.createElement !== "function") return;
+        const style = document.createElement("style");
+        style.textContent =
+            'html[data-azp-hide-floating-ball] div:has(> img[alt="悬浮球"]),' +
+            " html[data-azp-hide-floating-ball] #gameVideo ~ div:has(svg):not(:has(input, textarea, button))," +
+            ' html[data-azp-hide-floating-ball] div:has(> button[aria-label="游戏菜单"]),' +
+            " html[data-azp-hide-floating-ball] #game-video ~ div:has(svg):not(:has(input, textarea, button)) {" +
+            " visibility: hidden !important; pointer-events: none !important; }";
+        container.appendChild(style);
+        floatingBallStyleInjected = true;
+    }
+
+    function syncFloatingBallVisibility() {
+        ensureFloatingBallStyle();
+        const shouldHide = hideFloatingBall && (!foreground || lastAutomatedAt >= lastPhysicalPressAt);
+        if (document.documentElement && typeof document.documentElement.toggleAttribute === "function") {
+            document.documentElement.toggleAttribute("data-azp-hide-floating-ball", shouldHide);
+        }
+    }
+
+    if (document.readyState === "loading" && typeof document.addEventListener === "function") {
+        document.addEventListener("DOMContentLoaded", syncFloatingBallVisibility, {once: true});
+    } else {
+        syncFloatingBallVisibility();
+    }
+
+    window.__azpShellExpect = (x, y, dx = 0, dy = 0, press = false) => {
         lastAutomatedAt = performance.now();
+        syncFloatingBallVisibility();
         if (x === undefined) {
             expectedKeys.push(lastAutomatedAt);
             if (expectedKeys.length > 64) expectedKeys.shift();
             return;
         }
-        expected.push({x, y, dx, dy, time: lastAutomatedAt, dispatchTimeStamp: null});
+        expected.push({x, y, dx, dy, press: !!press, time: lastAutomatedAt, dispatchTimeStamp: null});
         if (expected.length > 64) expected.shift();
     };
     window.__azpShellSetForeground = (value) => {
         foreground = !!value;
+        syncFloatingBallVisibility();
+    };
+    window.__azpShellSetHideFloatingBall = (value) => {
+        hideFloatingBall = !!value;
+        syncFloatingBallVisibility();
     };
 
-    function findExpected(event) {
+    function findExpected(event, forPress = false) {
         while (expected.length && event.timeStamp - expected[0].time > kExpectTtlMs) expected.shift();
         for (let i = expected.length - 1; i >= 0; i--) {
             const item = expected[i];
-            if (item.x === event.clientX && item.y === event.clientY && item.dispatchTimeStamp === event.timeStamp) {
+            if (
+                item.x === event.clientX &&
+                item.y === event.clientY &&
+                item.dispatchTimeStamp === event.timeStamp &&
+                (!forPress || item.press)
+            ) {
                 return item;
             }
         }
         for (let i = expected.length - 1; i >= 0; i--) {
             const item = expected[i];
-            if (item.x === event.clientX && item.y === event.clientY && item.dispatchTimeStamp === null) {
+            if (
+                item.x === event.clientX &&
+                item.y === event.clientY &&
+                item.dispatchTimeStamp === null &&
+                (!forPress || item.press)
+            ) {
                 item.dispatchTimeStamp = event.timeStamp;
                 return item;
             }
@@ -77,9 +129,13 @@
             type,
             (event) => {
                 if (!event.isTrusted) return;
-                const entry = findExpected(event);
-                if (kPressTypes.has(type)) {
-                    if (!entry) lastPhysicalPressAt = performance.now();
+                const isPress = kPressTypes.has(type);
+                const entry = findExpected(event, isPress);
+                if (isPress) {
+                    if (!entry) {
+                        lastPhysicalPressAt = performance.now();
+                        syncFloatingBallVisibility();
+                    }
                     return;
                 }
                 if (kReleaseTypes.has(type)) {
@@ -213,6 +269,7 @@
                 return;
             }
             lastPhysicalPressAt = performance.now();
+            syncFloatingBallVisibility();
         },
         true,
     );

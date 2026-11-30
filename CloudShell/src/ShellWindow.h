@@ -28,6 +28,7 @@ struct ShellOptions
     bool devtools = false;
     int debug_port = 0;
     bool disable_webgl2 = false;
+    bool hide_floating_ball = false;
 };
 
 // All logic runs on the main UI thread: Win32 messages, WebView2 callbacks, and WinEvent foreground hooks
@@ -35,6 +36,8 @@ class ShellWindow
 {
 public:
     static constexpr const wchar_t* kWindowClassName = L"Azp.CloudShell";
+    // Hot-toggle floating ball & latency badge auto-hide on a running shell (wParam != 0 enables)
+    static constexpr UINT kMsgSetHideFloatingBall = WM_APP + 1;
 
     explicit ShellWindow(ShellOptions options);
     ~ShellWindow();

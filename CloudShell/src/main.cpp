@@ -53,6 +53,9 @@ bool parseOptions(
         else if (arg == L"--disable-webgl2") {
             options.disable_webgl2 = true;
         }
+        else if (arg == L"--hide-floating-ball") {
+            options.hide_floating_ball = true;
+        }
         else if (arg == L"--url" && has_value) {
             options.url = argv[++i];
         }
