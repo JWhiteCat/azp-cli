@@ -324,13 +324,13 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     space_lbl_w = float(((space_lbl[:, :, 0] > 185) & (space_lbl[:, :, 1] > 185) & (space_lbl[:, :, 2] > 185)).mean())
     shift_lbl_w = float(((shift_lbl[:, :, 0] > 185) & (shift_lbl[:, :, 1] > 185) & (shift_lbl[:, :, 2] > 185)).mean())
     # Guard against stale post-dismount right-hand [Ctrl] hints or bright rocks over [Ctrl]/E/R:
-    # on ground, BOTH the combat Q slot ("Q" caption 0.018..0.20) AND ground-only "Shift" caption
-    # at x=1510..1580 (0.030..0.22 on ground vs 0.000 during flight) are active.
+    # on ground, BOTH the combat Q slot ("Q" caption) AND ground-only "Shift" caption at x=1510..1580
+    # are active (use >155 threshold so 720p upscaled anti-aliased captions still register ~0.04-0.06 vs 0.000 flying).
     q_lbl = arr[1030:1054, 1632:1664]
-    q_lbl_w = float(((q_lbl[:, :, 0] > 185) & (q_lbl[:, :, 1] > 185) & (q_lbl[:, :, 2] > 185)).mean())
+    q_lbl_w = float(((q_lbl[:, :, 0] > 155) & (q_lbl[:, :, 1] > 155) & (q_lbl[:, :, 2] > 155)).mean())
     gshift_lbl = arr[1030:1054, 1510:1580]
-    gshift_lbl_w = float(((gshift_lbl[:, :, 0] > 185) & (gshift_lbl[:, :, 1] > 185) & (gshift_lbl[:, :, 2] > 185)).mean())
-    ground_combat_bar = (q_luma_std > 28.0) and (0.018 <= q_lbl_w <= 0.20) and (0.030 <= gshift_lbl_w <= 0.22)
+    gshift_lbl_w = float(((gshift_lbl[:, :, 0] > 155) & (gshift_lbl[:, :, 1] > 155) & (gshift_lbl[:, :, 2] > 155)).mean())
+    ground_combat_bar = (q_luma_std > 28.0) and (0.020 <= q_lbl_w <= 0.25) and (0.025 <= gshift_lbl_w <= 0.25)
     is_flying = in_world_hud and (not ground_combat_bar) and (
         (ctrl_white > 0.18) or ((0.055 <= space_lbl_w <= 0.145) and (0.045 <= shift_lbl_w <= 0.135))
     )
