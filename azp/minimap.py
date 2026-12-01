@@ -37,9 +37,10 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
     if low_res:
         sub16 = sub.astype(np.int16)
         sat = np.max(sub16, axis=2) - np.min(sub16, axis=2)
-        white = ring & (sub[:, :, 0] > 192) & (sub[:, :, 1] > 192) & (sub[:, :, 2] > 192) & (sat < 42)
-        # Real minimap POI icons on 720p CloudShell are 45-220px; >=30 rejects 10-24px white road/terrain glints.
-        min_px = 30
+        white = ring & (sub[:, :, 0] > 185) & (sub[:, :, 1] > 190) & (sub[:, :, 2] > 190) & (sat < 55)
+        # Wireframe Exploration Challenge icons over teal water are ~24-50px on 720p CloudShell,
+        # while road/terrain speckles are 10-17px; min_px=22 catches both without false positives.
+        min_px = 22
     else:
         white = ring & (sub[:, :, 0] > 228) & (sub[:, :, 1] > 228) & (sub[:, :, 2] > 228)
         min_px = 14
