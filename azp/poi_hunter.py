@@ -586,7 +586,7 @@ def tab_loot_loop(
                     ctl.tap("t", hold=0.06, after=0.45)
                     ctl.hold_keys(["w", "space"], duration=3.0)
                     ctl.hold_keys(["w"], duration=1.2)
-                    nav.land_from_flight(max_sec=6.0, dismount=True)
+                    nav.safe_land(max_sec=6.0, dismount=True)
                     stats["climbs"] += 1
                     entry["action"] = "climb_to_marker"
                 else:
