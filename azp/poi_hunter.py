@@ -74,11 +74,15 @@ def _handle_anomaly_recovery(gw: GameWindow, state: _HuntState, entry: Dict[str,
         state.skip_f_once = True
     if not vision.check_hud_state(capture_client(gw=gw))["in_world_hud"]:
         hud_after = vision.check_hud_state(capture_client(gw=gw))
-        if float(hud_after.get("hp_bright_ratio", 0.0)) > 0.35:
-            # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar;
-            # tap T to dismount instead of Esc (which would open the pause menu).
+        hp_r = float(hud_after.get("hp_bright_ratio", 0.0))
+        if 0.35 < hp_r < 0.88:
+            # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar (~0.50-0.75);
+            # bright full-screen UI menus (e.g. 日渡尘影) have hp_bright_ratio >= 0.90 and need Esc.
             ctl.tap("t", hold=0.06, after=0.7)
             entry["dismounted"] = True
+            if not vision.check_hud_state(capture_client(gw=gw))["in_world_hud"]:
+                rewards.dismiss_reward(clicks=2)
+                ctl.tap("esc", hold=0.06, after=0.5)
         else:
             rewards.dismiss_reward(clicks=2)
             ctl.tap("esc", hold=0.06, after=0.5)
@@ -439,13 +443,15 @@ def tab_loot_loop(
                 break
 
             if not hud["in_world_hud"]:
-                if float(hud.get("hp_bright_ratio", 0.0)) > 0.35:
-                    # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar;
-                    # dismount with T instead of sending Esc (which opens the pause menu).
+                hp_r = float(hud.get("hp_bright_ratio", 0.0))
+                if 0.35 < hp_r < 0.88:
+                    # Ground-mounted state hides Q/E/R combat bar while keeping the live HP bar (~0.50-0.75);
+                    # bright full-screen UI menus (hp_bright_ratio >= 0.90) fall through to Esc recovery.
                     ctl.tap("t", hold=0.06, after=0.7)
-                    entry["action"] = "dismount_ground"
-                    log.append(entry)
-                    continue
+                    if vision.check_hud_state(capture_client(gw=gw))["in_world_hud"]:
+                        entry["action"] = "dismount_ground"
+                        log.append(entry)
+                        continue
                 if vision.is_reward_popup(img):
                     rewards.dismiss_reward(clicks=2)
                     stats["looted"] += 1
