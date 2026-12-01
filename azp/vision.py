@@ -274,12 +274,14 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     q_luma_std = float(q_slot.mean(axis=2).std())
     gcard_slot = arr[972:1025, 1158:1202]
     gcard_std = float(gcard_slot.std())
+    ctrl_pill = arr[591:619, 1812:1864]
+    ctrl_white = float(((ctrl_pill[:, :, 0] > 215) & (ctrl_pill[:, :, 1] > 215) & (ctrl_pill[:, :, 2] > 215)).mean())
     open_world_controls = (skill_std > 28.0) or (gcard_std > 32.0)
 
     hp_bar_valid = (
         (hp_bright > 0.14) and (hp_contrast > 24.0) and (max(above_bright, below_bright) < 0.42)
     ) or (
-        (hp_bright > 0.40) and (gcard_std > 42.0) and (q_luma_std > 28.0)
+        (hp_bright > 0.40) and (gcard_std > 42.0) and ((q_luma_std > 28.0) or (ctrl_white > 0.18))
     )
 
     # 3. Loading check (a valid open-world HP bar cannot coexist with a loading screen)
@@ -317,8 +319,6 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     # OR bounded bottom-right "Space" + "Shift" circle-button captions (y=1030..1054: 0.070-0.091 / 0.056-0.080 flying
     # vs 0.017-0.025 "E"/"R" on ground, upper-bounded <=0.145/0.135 so bright sunlit grass/snow never false-triggers),
     # which stays visible even when NPC voice subtitles temporarily hide the right-hand keybind list.
-    ctrl_pill = arr[591:619, 1812:1864]
-    ctrl_white = float(((ctrl_pill[:, :, 0] > 215) & (ctrl_pill[:, :, 1] > 215) & (ctrl_pill[:, :, 2] > 215)).mean())
     space_lbl = arr[1030:1054, 1718:1786]
     shift_lbl = arr[1030:1054, 1814:1882]
     space_lbl_w = float(((space_lbl[:, :, 0] > 185) & (space_lbl[:, :, 1] > 185) & (space_lbl[:, :, 2] > 185)).mean())
