@@ -150,8 +150,8 @@ def _handle_interact_step(
     """Handle an active [F] prompt; return True if consumed, False to fall through to POI movement."""
     f_info = ocr_tpl.read_interact_prompt(img)
     cat = str(f_info.get("category", "unknown"))
-    if cat == "built_facility":
-        # Already-built Booster Facility or teardown prompt: do not re-open modal, walk to next POI instead
+    if cat in ("built_facility", "gather"):
+        # Already-built Booster Facility or ambient flower/shrub gatherable: do not stall, walk to POI instead
         state.skip_f_once = True
         return False
     if cat == "facility":
