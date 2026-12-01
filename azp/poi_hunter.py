@@ -113,9 +113,13 @@ def _handle_puzzle_step(
 ) -> None:
     from . import nav
 
-    # Fast path: single Q solves auto-matched glowing puzzles in ~2.8s
+    # Fast path: single Q solves auto-matched glowing puzzles; re-check after CD so temporary
+    # skill-cooldown dimming at t=2.8s is never mistaken for a solve.
     ctl.tap("q", hold=0.06, after=2.8)
     hud_q = vision.check_hud_state(capture_client(gw=gw))
+    if hud_q["in_world_hud"] and not hud_q["near_kibo_puzzle"]:
+        time.sleep(1.8)
+        hud_q = vision.check_hud_state(capture_client(gw=gw))
     if hud_q["in_world_hud"] and hud_q["near_kibo_puzzle"]:
         puz_res = nav.solve_puzzle_auto()
         solved = bool(puz_res.get("ok"))
