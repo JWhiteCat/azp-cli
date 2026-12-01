@@ -144,6 +144,10 @@ Whenever encountering a new repeatable UI flow, puzzle, or minigame:
      ```
    - Whitelist only masked offline test fixtures in `.gitignore` and add assertions in `tests/test_offline.py` (which enforces masked UID boxes on all committed fixtures).
 6. Update `README.md` and this skill's references when adding subcommands or calibrated coordinates.
+7. **CloudShell / Field Gotchas**:
+   - `click`, `drag`, and `teleport` always accept **1920×1080 virtual coordinates** (even when CloudShell runs at 1280×720).
+   - `solve-puzzle` (`solve_puzzle_auto`) defaults to `require_glow=True` and returns `not_near_puzzle: True` if `near_kibo_puzzle` is not active, preventing false-positive `solved_by: "top"` reports.
+   - Avoid calling `tab-loot` immediately (<6s) after `tab-scan`; the in-game `Tab` scan cooldown can prevent `tab-loot`'s initial scan from firing while prior markers fade.
 
 ## 4. Verification & Clean Handoff
 
