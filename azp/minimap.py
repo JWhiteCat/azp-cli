@@ -38,7 +38,8 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
         sub16 = sub.astype(np.int16)
         sat = np.max(sub16, axis=2) - np.min(sub16, axis=2)
         white = ring & (sub[:, :, 0] > 192) & (sub[:, :, 1] > 192) & (sub[:, :, 2] > 192) & (sat < 42)
-        min_px = 10
+        # Real minimap POI icons on 720p CloudShell are 45-220px; >=30 rejects 10-24px white road/terrain glints.
+        min_px = 30
     else:
         white = ring & (sub[:, :, 0] > 228) & (sub[:, :, 1] > 228) & (sub[:, :, 2] > 228)
         min_px = 14
