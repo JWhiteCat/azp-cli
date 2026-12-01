@@ -33,6 +33,7 @@ class _HuntState:
     last_bearing: Optional[float] = None
     last_dist: Optional[float] = None
     skip_f_once: bool = False
+    puzzle_failed_here: bool = False
     skipped_pois: List[tuple[float, float]] = field(default_factory=list)
 
 
@@ -121,6 +122,9 @@ def _handle_puzzle_step(
     rewards.dismiss_reward(clicks=2)
     if solved:
         state.stats["puzzles_solved"] += 1
+        state.puzzle_failed_here = False
+    else:
+        state.puzzle_failed_here = True
     entry["action"] = "solve_puzzle"
     entry["result"] = puz_res
     state.stalled_streak = 0
@@ -230,6 +234,7 @@ def _handle_poi_movement(
             abort_fn=abort_fn,
         )
         state.stats["flight_climbs"] += 1
+        state.puzzle_failed_here = False
         entry["action"] = "fly_climb_poi"
         entry["result"] = {"ok": f_res.get("ok"), "aborted_hazard": f_res.get("aborted_hazard")}
         if f_res.get("aborted_hazard"):
@@ -245,6 +250,7 @@ def _handle_poi_movement(
             abort_fn=abort_fn,
         )
         state.skip_f_once = False
+        state.puzzle_failed_here = False
         entry["action"] = "walk_to_poi"
         entry["unstuck_count"] = a_res.get("unstuck_count", 0)
         if a_res.get("aborted"):
@@ -328,7 +334,7 @@ def hunt_pois(
                 log.append(entry)
                 continue
 
-            if hud["near_kibo_puzzle"]:
+            if hud["near_kibo_puzzle"] and not state.puzzle_failed_here:
                 _handle_puzzle_step(gw, state, entry, snap_dir, step_idx)
                 log.append(entry)
                 continue

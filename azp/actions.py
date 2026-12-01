@@ -126,16 +126,33 @@ KIBO_WHEEL_GRID_SLOTS: tuple[tuple[str, tuple[int, int]], ...] = (
 )
 
 
-def kibo_puzzle_slot(xy: tuple[int, int], wait_after: float = 2.8, label: str = "slot") -> Dict[str, object]:
-    """Open the Kibo puzzle wheel (hold Q), verify it opened, and click a specific 1920x1080 slot."""
+def kibo_puzzle_slot(
+    xy: tuple[int, int],
+    wait_after: float = 2.8,
+    label: str = "slot",
+    retry_wait: float = 1.8,
+) -> Dict[str, object]:
+    """Open the Kibo puzzle wheel (hold Q), verify it opened, and click a specific 1920x1080 slot.
+
+    If ``hold Q`` fails to open the wheel on the first attempt (e.g., previous Kibo skill animation/CD
+    still finishing), waits ``retry_wait`` seconds and retries once before reporting ``wheel_opened=False``.
+    """
     gw = ensure_focus()
-    ctl.key_down("q")
-    time.sleep(0.85)
-    ctl.key_up("q")
-    time.sleep(0.45)
-    img_open = capture_client(gw=gw)
-    hud_open = vision.check_hud_state(img_open)
-    if hud_open["in_world_hud"]:
+    opened = False
+    attempts = 2 if retry_wait > 0 else 1
+    for attempt in range(attempts):
+        ctl.key_down("q")
+        time.sleep(0.85)
+        ctl.key_up("q")
+        time.sleep(0.45)
+        img_open = capture_client(gw=gw)
+        hud_open = vision.check_hud_state(img_open)
+        if not hud_open["in_world_hud"]:
+            opened = True
+            break
+        if attempt + 1 < attempts:
+            time.sleep(retry_wait)
+    if not opened:
         # Wheel could not open (e.g., swimming, mid-air, or Q unavailable)
         return {"ok": False, "wheel_opened": False, "element": label, "slot": [xy[0], xy[1]]}
     x, y = xy
