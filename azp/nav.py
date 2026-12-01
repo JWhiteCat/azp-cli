@@ -28,18 +28,32 @@ from .win import capture_client, focus_game
 def solve_puzzle_auto(
     elements: Optional[Sequence[str]] = None,
     wait_after: float = 2.6,
+    require_glow: bool = True,
 ) -> Dict[str, object]:
     """Try Kibo puzzle wheel slots sequentially until the Q puzzle glow disappears (solved).
 
     When ``elements`` is ``None`` (default), sweeps all 9 positions of the 3x3 diamond grid
     (``actions.KIBO_WHEEL_GRID_SLOTS``) so custom user ``编辑网格`` layouts work out of the box.
-    Verifies the wheel actually opened (aborts cleanly if swimming/blocked) and guards against
+    Verifies ``near_kibo_puzzle`` is active before casting (when ``require_glow=True``) so calling
+    ``solve-puzzle`` out of range does not falsely report ``solved_by: "top"``.
+    Also verifies the wheel actually opened (aborts cleanly if swimming/blocked) and guards against
     empty wheel slots (presses Esc if clicking a slot leaves ``in_world_hud == False``).
     """
     gw = focus_game()
     tried: List[str] = []
     skipped_empty: List[str] = []
     solved_by: Optional[str] = None
+
+    if require_glow:
+        hud0 = vision.check_hud_state(capture_client(gw=gw))
+        if not hud0["near_kibo_puzzle"]:
+            return {
+                "ok": False,
+                "solved_by": None,
+                "not_near_puzzle": True,
+                "tried": tried,
+                "skipped_empty": skipped_empty,
+            }
 
     if elements:
         targets = [(el, actions.KIBO_WHEEL_SLOTS[el.lower().strip()]) for el in elements]
