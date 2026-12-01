@@ -542,8 +542,8 @@ def tab_loot_loop(
             target = markers[0]
             tx, ty = float(target["x"]), float(target["y"])
             err_x = float(target.get("err_x", 0.0))
-            # Scale steering down on 720p windows where mouse-delta sensitivity per pixel is ~1.5x higher
-            steer_scale = 0.55 if img.size[0] < 1600 else 1.0
+            # Keep near-1:1 steering on 720p CloudShell so far-side markers snap to center in 1-2 steps
+            steer_scale = 0.95 if img.size[0] < 1600 else 1.0
             raw_steer = int(round(int(target.get("steer_dx", 0)) * steer_scale))
             steer_dx = int(max(-max_turn_dx, min(max_turn_dx, raw_steer)))
             if abs(steer_dx) > 20:
