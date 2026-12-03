@@ -787,6 +787,64 @@ def cmd_yolo_prelabel(args: argparse.Namespace) -> None:
     _out(detector.prelabel_yolo_dataset(dataset_dir=args.dataset, min_score=args.min_score))
 
 
+def cmd_route_validate(args: argparse.Namespace) -> None:
+    from azp import route_schema
+
+    catalog = None
+    if args.assets_dir or not args.schema_only:
+        try:
+            catalog = route_schema.load_atlas_catalog(
+                args.assets_dir,
+                verify_hashes=args.verify_hashes,
+                available_only=not args.require_all_indexes,
+            )
+        except FileNotFoundError:
+            if args.assets_dir or args.verify_hashes:
+                raise
+
+    paths = route_schema.expand_route_paths(args.routes)
+    results = []
+    valid_count = 0
+    for path in paths:
+        try:
+            route = route_schema.load_route_file(path, catalog, validate=True)
+            valid_count += 1
+            results.append({"ok": True, **route.to_summary()})
+        except Exception as exc:
+            results.append({"ok": False, "source_path": path, "error": str(exc)})
+    _out(
+        {
+            "ok": valid_count == len(results) and len(results) > 0,
+            "validated": valid_count,
+            "total": len(results),
+            "catalog_loaded": catalog is not None,
+            "assets_dir": catalog.assets_dir if catalog is not None else None,
+            "routes": results,
+        }
+    )
+
+
+def cmd_route_locate(args: argparse.Namespace) -> None:
+    from azp import route_atlas, route_schema
+
+    catalog = route_schema.load_atlas_catalog(args.assets_dir, available_only=True)
+    locator = route_atlas.RouteAtlasLocator(catalog)
+    frame = _load_frame_or_capture(args)
+    if args.local_map:
+        res = locator.locate_local_map(frame, map_id=args.map_id, detect_player=not args.no_player)
+        res = {k: v for k, v in res.items() if k != "transform"}
+    else:
+        hint = (args.hint[0], args.hint[1]) if args.hint else None
+        res = locator.locate_minimap(
+            frame,
+            map_id=args.map_id,
+            hint_xy=hint,
+            search_radius=args.radius,
+            allow_sift=args.sift,
+        )
+    _out(res)
+
+
 # ---------- Argument Parser & Entrypoint ----------
 
 

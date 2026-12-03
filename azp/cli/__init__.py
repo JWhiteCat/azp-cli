@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import cloud_cmds, gameplay_cmds, input_cmds, nav_cmds, perception_cmds, quest_cmds
+from . import cloud_cmds, gameplay_cmds, input_cmds, nav_cmds, perception_cmds, quest_cmds, route_cmds
 from .cloud_cmds import cmd_bg_explore, cmd_bg_snap, cmd_bg_test, cmd_cloud
 from .common import _build_cloud_config, _is_cloud, _load_frame_or_capture, _open_cloud, _out, add_global_cloud_args
 from .gameplay_cmds import (
@@ -84,6 +84,11 @@ from .quest_cmds import (
     cmd_quest_track,
     cmd_quest_warp,
 )
+from .route_cmds import (
+    cmd_route_locate,
+    cmd_route_run,
+    cmd_route_validate,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -100,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     perception_cmds.register_parsers(sub)
     cloud_cmds.register_parsers(sub)
     quest_cmds.register_parsers(sub)
+    route_cmds.register_parsers(sub)
 
     return p
 
@@ -184,6 +190,9 @@ __all__ = [
     "cmd_quest_warp",
     "cmd_read_f",
     "cmd_recover",
+    "cmd_route_locate",
+    "cmd_route_run",
+    "cmd_route_validate",
     "cmd_scan360",
     "cmd_scroll",
     "cmd_snap",

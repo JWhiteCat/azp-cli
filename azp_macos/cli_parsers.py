@@ -491,6 +491,25 @@ def _register_perception_parsers(sub: argparse._SubParsersAction, h: HandlerMap)
     sp.add_argument("--min-score", type=float, default=0.76)
     sp.set_defaults(func=h["cmd_yolo_prelabel"])
 
+    sp = sub.add_parser("route-validate", help="Validate AzurAssistant route JSON file(s) or directory")
+    sp.add_argument("routes", nargs="+")
+    sp.add_argument("--assets-dir", default=None)
+    sp.add_argument("--verify-hashes", action="store_true")
+    sp.add_argument("--require-all-indexes", action="store_true")
+    sp.add_argument("--schema-only", action="store_true")
+    sp.set_defaults(func=h["cmd_route_validate"])
+
+    sp = sub.add_parser("route-locate", help="Locate atlas map & pixel coordinates via AZTD/AZMF indexes")
+    sp.add_argument("--assets-dir", default=None)
+    sp.add_argument("--frame", default=None)
+    sp.add_argument("--map-id", default=None)
+    sp.add_argument("--hint", nargs=2, type=float, default=None, metavar=("X", "Y"))
+    sp.add_argument("--radius", type=float, default=240.0)
+    sp.add_argument("--local-map", action="store_true")
+    sp.add_argument("--no-player", action="store_true")
+    sp.add_argument("--sift", action="store_true")
+    sp.set_defaults(func=h["cmd_route_locate"])
+
 
 def build_parser(handlers: HandlerMap) -> argparse.ArgumentParser:
     """Build the complete macOS AZP CLI argument parser."""
