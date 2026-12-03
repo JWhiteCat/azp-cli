@@ -64,7 +64,7 @@ Run all live-window or CloudShell commands inside `windows-mcp` `PowerShell` fro
 | `python azp.py solve-cabbage [--max-sec 50] [--gain 0.22] [--model <onnx>]` | `cli/gameplay_cmds`, `minigames`, `detector_cv` / `detector_yolo` (via `detector`) | Fast (~27ms/frame) night-sky-proof & 720p-CloudShell-proof `R`-sonar blue-badge + lime-seed chaser for `变身菜鸡` (fast CV default; `--model` opt-in for ONNX YOLO) |
 
 ## AzurAssistant Route Execution (`route-*`)
-External navigation atlas indexes (`maps.json` + `*.bin`) are provided by the user via `--assets-dir` or `AZP_ROUTE_ASSETS_DIR` (not vendored into the repo). All `route-*` commands support single `.json` files, directories, and `.zip` route packs (and work with both `--backend pc` and `--backend cloud`; `route-validate` and `route-locate` are also available on macOS).
+External navigation atlas indexes (`maps.json` + `*.bin`) are resolved via `--assets-dir`, `AZP_ROUTE_ASSETS_DIR`, or auto-discovered from `<repo>/assets/navigation/` (untracked in git; for cross-device bundle deployment & AI auto-setup prompt, see [docs/route-setup.md](../../../docs/route-setup.md)). All `route-*` commands support single `.json` files, directories, and `.zip` route packs (and work with both `--backend pc` and `--backend cloud`; `route-validate` and `route-locate` are also available on macOS).
 
 | Command | Module | Purpose |
 | --- | --- | --- |

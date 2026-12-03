@@ -23,7 +23,7 @@ macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专�
 
 ### 跨平台感知、2.5D 寻路与图集路线（去重纯核心 + 平台门面）
 - **2.5D 大地图寻路**：纯核心拆分为 [azp/navmesh_memory.py](azp/navmesh_memory.py)（在线障碍记忆、轨迹、3D 传送门与静态多边形禁行区 No-Go）、[azp/navmesh_bake.py](azp/navmesh_bake.py)（大地图语义代价网格烘焙与禁行区栅格化）、[azp/navmesh_planner.py](azp/navmesh_planner.py)（EDT 净空走廊权重、8 邻域 A\* / Dijkstra 寻路、净空约束拉直与反死锁 `push_through` 自愈）、[azp/navmesh_localize.py](azp/navmesh_localize.py)（对称 DoG 地形对比度、白/蓝图标膨胀掩码、能量下限截断、3 点抛物线亚像素定位、次峰边距排序与左右分半防误配验证）；由 [azp/navmesh_runner.py](azp/navmesh_runner.py) + [azp/navmesh.py](azp/navmesh.py)（Windows 门面）与 [azp_macos/navmesh.py](azp_macos/navmesh.py)（macOS 门面）封装闭环执行（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
-- **AzurAssistant 路线与图集定位**：跨平台纯核心 [azp/route_schema.py](azp/route_schema.py)（兼容 `schemaVersion 1..4` 路线与 `maps.json` 目录，支持单 `.json` / 目录 / `.zip` 路线包，通过 `--assets-dir` 或 `AZP_ROUTE_ASSETS_DIR` 加载用户自备导航图集索引而不内嵌外部 `.bin` 文件）与 [azp/route_atlas.py](azp/route_atlas.py)（`AztdTerrainIndex` 亚像素 DoG+分半校验小地图定位，兼容 1080p 与 720p CloudShell；惰性加载 `AzmfFeatureIndex` SIFT+RANSAC 大地图配准，支持宽屏等比缩放）；Windows 闭环执行器 [azp/route_runner.py](azp/route_runner.py)（跨区切换、地图拖拽与 2× OCR 抽屉核验传送、大地图锚点兜底恢复、AZTD+IoU 闭环走点与位移朝向兜底、含近距步进的全程二段跳越障、`[F]` OCR 过滤采集及「获得 / 点击界面任意处关闭」神秘奇波蛋弹窗自动关闭，`route-validate` / `route-locate` / `route-run` 均支持 PC 与 `--backend cloud`）
+- **AzurAssistant 路线与图集定位**：跨平台纯核心 [azp/route_schema.py](azp/route_schema.py)（兼容 `schemaVersion 1..4` 路线与 `maps.json` 目录，支持单 `.json` / 目录 / `.zip` 路线包，优先读取 `--assets-dir` / `AZP_ROUTE_ASSETS_DIR`，未指定时自动发现仓库根目录 `assets/navigation/`，仓库不内嵌外部 `.bin` 文件；跨设备部署与 AI 自动配置见 [路线与云游戏部署指南](docs/route-setup.md)）与 [azp/route_atlas.py](azp/route_atlas.py)（`AztdTerrainIndex` 亚像素 DoG+分半校验小地图定位，兼容 1080p 与 720p CloudShell；惰性加载 `AzmfFeatureIndex` SIFT+RANSAC 大地图配准，支持宽屏等比缩放）；Windows 闭环执行器 [azp/route_runner.py](azp/route_runner.py)（跨区切换、地图拖拽与 2× OCR 抽屉核验传送、大地图锚点兜底恢复、AZTD+IoU 闭环走点与位移朝向兜底、含近距步进的全程二段跳越障、`[F]` OCR 过滤采集及「获得 / 点击界面任意处关闭」神秘奇波蛋弹窗自动关闭，`route-validate` / `route-locate` / `route-run` 均支持 PC 与 `--backend cloud`）
 - **ONNX YOLO 与混合 CV 检测**：纯核心拆分为 [azp/detector_yolo.py](azp/detector_yolo.py)（零 PyTorch ONNXRuntime YOLOv8/YOLO11 推理、letterbox 与 NMS 解码）、[azp/detector_cv.py](azp/detector_cv.py)（坐骑光环与抗夜空/720p 菜鸡 `R` 声呐蓝标 CV + `HybridDetector` 基类）、[azp/detector_dataset.py](azp/detector_dataset.py)（UID 打码训练集冷启动与自动预标注）；由 [azp/detector.py](azp/detector.py) / [azp_macos/detector.py](azp_macos/detector.py) 提供平台门面（`yolo-detect` / `yolo-bench` / `yolo-init-dataset` / `yolo-prelabel`）
 - [scripts/train_yolo.py](scripts/train_yolo.py)：复用 `azp/detector_yolo.py` 解码合约，在独立 Python 3.12 训练环境（`.venv-train`）下执行 YOLO11n 10 类训练、验证、ONNX 导出（`models/azp_yolo.onnx` + `models/azp_yolo_metrics.json`）及验证集预测可视化（`yolo_dataset/_qc/preds/`）
 - **模板匹配 + RapidOCR 语义感知与异常复苏**：纯核心拆分为 [azp/ocr_engine.py](azp/ocr_engine.py)（RapidOCR ONNX 引擎与 OpenCV `TM_CCOEFF_NORMED` 模板匹配 + `templates/` 图标库）、[azp/screen_semantics.py](azp/screen_semantics.py)（`read-f` 含 720p 紧裁剪兜底与 `photo_spot` / `facility` / `built_facility` 分类、`hud-markers` 3D 悬浮距离标、`map-pois` 大地图 POI 提取、`check-anomaly` 死亡/教学/维修材料 `0/10` 校验）；Windows 实机恢复由 [azp/recovery.py](azp/recovery.py) + [azp/ocr_tpl.py](azp/ocr_tpl.py) 提供，macOS 经由 [azp_macos/ocr_tpl.py](azp_macos/ocr_tpl.py) 提供
@@ -137,12 +137,12 @@ python azp.py yolo-prelabel                                 # 使用模板+CV �
 .venv-train\Scripts\python.exe scripts/train_yolo.py --epochs 50 --verify-azp-bench  # 在隔离 Py3.12 环境中训练 YOLO11n 并导出 models/azp_yolo.onnx
 
 # 5. AzurAssistant 兼容路线自动执行（支持单 .json / 目录 / .zip 路线包，PC 与 --backend cloud 通用）
-# 导航图集索引（maps.json + *.bin）由用户通过 --assets-dir 或环境变量 AZP_ROUTE_ASSETS_DIR 提供，仓库不内嵌外部二进制资产
-$env:AZP_ROUTE_ASSETS_DIR = "<外部导航图集目录>"
-python azp.py route-validate routes/采蛋路线.zip                     # 校验单文件/目录/.zip 路线格式与图集边界
+# 导航图集索引（maps.json + *.bin）自动发现于 assets/navigation/（亦支持 --assets-dir 或 AZP_ROUTE_ASSETS_DIR）；跨设备一键部署包与 AI 自动配置提示词见 docs/route-setup.md
+python azp.py route-validate routes --verify-hashes                  # 校验目录内全部路线格式与图集 SHA-256 哈希
+python azp.py route-validate "routes/采蛋路线（2026_12_4）.zip" --verify-hashes  # 校验单个 .zip 路线包与图集边界
 python azp.py --backend cloud route-locate [--local-map] [--sift]    # 基于 AZTD 小地图地形 / AZMF 大地图 SIFT 定位全图坐标 (X, Y) 与朝向
-python azp.py --backend cloud route-run routes/采蛋路线.zip --dry-run  # 干跑预览跨区传送、走点与采集计划（不发送输入）
-python azp.py --backend cloud route-run routes/采蛋路线.zip --pickup --continue-on-error  # 自动跨区传送、闭环走点、二段跳越障、[F] 采集与神秘蛋弹窗关闭（支持 --start-index / --end-index / --no-teleport / --allowlist）
+python azp.py --backend cloud route-run "routes/采蛋路线（2026_12_4）.zip" --dry-run  # 干跑预览跨区传送、走点与采集计划（不发送输入）
+python azp.py --backend cloud route-run "routes/采蛋路线（2026_12_4）.zip" --pickup --continue-on-error  # 自动跨区传送、闭环走点、二段跳越障、[F] 采集与神秘蛋弹窗关闭（支持 --start-index / --end-index / --no-teleport / --allowlist）
 
 # 6. 支线任务自动化（长路余音 / 跨区传送 / 智能对话交物 / 闭环跟随）
 python azp.py --backend cloud quest-list --tab side --pages 2         # 打开 J 任务日志并 OCR 读取长路余音列表

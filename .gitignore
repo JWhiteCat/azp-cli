@@ -47,6 +47,12 @@ CloudShell/dist/
 cache/
 debug/
 
+# External AzurAssistant navigation indexes, route packs & local distribution bundles
+assets/navigation/
+routes/
+dist/
+BUNDLE_MANIFEST.json
+
 # OS / IDE
 .DS_Store
 Thumbs.db
