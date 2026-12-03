@@ -1,14 +1,19 @@
 """Exercise the macOS CLI with real CDP in a disposable, headless Chrome profile."""
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from typing import Iterator
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +29,61 @@ ROOT = Path(__file__).resolve().parents[2]
 CHROME = Path(os.environ.get(
     "AZP_TEST_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 ))
+
+
+@contextlib.contextmanager
+def _temp_dir() -> Iterator[Path]:
+    """Create a temp directory whose cleanup tolerates transient Chrome profile flushes."""
+    root = Path(tempfile.mkdtemp(prefix="azp_test_"))
+    try:
+        yield root
+    finally:
+        deadline = time.monotonic() + 5.0
+        while root.exists():
+            try:
+                shutil.rmtree(root)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    shutil.rmtree(root, ignore_errors=True)
+                    break
+                time.sleep(0.05)
+
+
+def _stop_chrome(proc: subprocess.Popen, timeout: float = 10.0) -> None:
+    """Terminate Chrome and drain its POSIX process group so helper processes release profile files."""
+    pgid = proc.pid if os.name != "nt" else None
+    if proc.poll() is None:
+        if pgid is not None:
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                proc.terminate()
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
+            else:
+                proc.kill()
+            proc.wait(timeout=5.0)
+    if pgid is not None:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(pgid, 0)
+            except (ProcessLookupError, PermissionError):
+                return
+            time.sleep(0.05)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 class CloudUnitTests(unittest.TestCase):
@@ -125,12 +185,29 @@ class CloudUnitTests(unittest.TestCase):
         )
         self.assertEqual(cdp_calls[-1], ("Target.closeTarget", {"targetId": "created-tab"}, True))
 
+    def test_temp_dir_retries_transient_enotempty_on_cleanup(self) -> None:
+        real_rmtree = shutil.rmtree
+        attempts = 0
+
+        def flaky_rmtree(path, *args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        with patch.object(shutil, "rmtree", side_effect=flaky_rmtree), patch.object(time, "sleep"):
+            with _temp_dir() as root:
+                (root / "probe.txt").write_text("ok", encoding="utf-8")
+                self.assertTrue(root.exists())
+        self.assertEqual(attempts, 3)
+        self.assertFalse(root.exists())
+
 
 @unittest.skipUnless(CHROME.is_file(), "Set AZP_TEST_CHROME to a local Chromium executable")
 class ChromeIntegration(unittest.TestCase):
     def test_isolated_cloud_session(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with _temp_dir() as root:
             profile = root / "profile"
             fixture = root / "game.html"
             fixture.write_text("""
@@ -151,7 +228,7 @@ class ChromeIntegration(unittest.TestCase):
                 str(CHROME), "--headless=new", "--no-first-run", "--no-default-browser-check",
                 "--disable-background-networking", "--disable-extensions",
                 "--remote-debugging-port=0", f"--user-data-dir={profile}", "about:blank",
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=(os.name != "nt"))
             bridge = None
             client = None
             test_log = None
@@ -229,14 +306,22 @@ class ChromeIntegration(unittest.TestCase):
             finally:
                 if client is not None:
                     try:
+                        client.cdp("Browser.close", browser=True)
+                    except (CDPError, RuntimeError):
+                        pass
+                    try:
                         client.shutdown()
                     except RuntimeError:
                         pass
                 if bridge is not None:
                     bridge.terminate()
                     bridge.wait(timeout=10)
-                browser.terminate()
-                browser.wait(timeout=10)
+                if browser.poll() is None:
+                    try:
+                        browser.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        pass
+                _stop_chrome(browser)
                 if test_log is not None:
                     test_log.unlink(missing_ok=True)
 

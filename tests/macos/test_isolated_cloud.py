@@ -1,16 +1,20 @@
 """Verify automatic CDP reconnect and profile persistence with disposable Chrome processes."""
 from __future__ import annotations
 
+import contextlib
 from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from typing import Iterator
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -48,6 +52,66 @@ def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+@contextlib.contextmanager
+def _temp_dir() -> Iterator[Path]:
+    """Create a temp directory whose cleanup tolerates transient Chrome profile flushes."""
+    root = Path(tempfile.mkdtemp(prefix="azp_isolated_test_"))
+    try:
+        yield root
+    finally:
+        deadline = time.monotonic() + 5.0
+        while root.exists():
+            try:
+                shutil.rmtree(root)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    shutil.rmtree(root, ignore_errors=True)
+                    break
+                time.sleep(0.05)
+
+
+def _drain_process_group(pgid: int, timeout: float = 3.0) -> None:
+    if os.name == "nt":
+        return
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except (ProcessLookupError, PermissionError):
+            return
+        time.sleep(0.05)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _stop_chrome(proc: subprocess.Popen, timeout: float = 10.0) -> None:
+    pgid = proc.pid if os.name != "nt" else None
+    if proc.poll() is None:
+        if pgid is not None:
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                proc.terminate()
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    proc.kill()
+            else:
+                proc.kill()
+            proc.wait(timeout=5.0)
+    if pgid is not None:
+        _drain_process_group(pgid)
 
 
 def wait_for(predicate, timeout=15):
@@ -94,8 +158,7 @@ def evaluate(connection: CDPConnection, session: str, expression: str):
 @unittest.skipUnless(CHROME.is_file(), "Set AZP_TEST_CHROME to a local Chromium executable")
 class IsolatedCloudIntegration(unittest.TestCase):
     def test_dedicated_profile_survives_bridge_and_browser_restarts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+        with _temp_dir() as root:
             other_profile = root / "other-profile"
             dedicated_profile = root / "azp-profile"
             server = BridgeHTTPServer(("127.0.0.1", 0), FixtureHandler)
@@ -107,7 +170,7 @@ class IsolatedCloudIntegration(unittest.TestCase):
                 str(CHROME), "--headless=new", "--no-first-run", "--no-default-browser-check",
                 "--disable-background-networking", "--disable-extensions", "--remote-debugging-port=0",
                 f"--user-data-dir={other_profile}", other_url,
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=(os.name != "nt"))
             other_connection = None
             owned_endpoint = None
             owned_pid = None
@@ -217,8 +280,7 @@ class IsolatedCloudIntegration(unittest.TestCase):
                     pass
                 if other_connection is not None:
                     other_connection.close()
-                other.terminate()
-                other.wait(timeout=10)
+                _stop_chrome(other)
                 server.shutdown()
                 server.server_close()
                 server_thread.join(timeout=5)
@@ -231,6 +293,7 @@ class IsolatedCloudIntegration(unittest.TestCase):
                             return True
                         return False
                     wait_for(owned_browser_exited)
+                    _drain_process_group(owned_pid)
 
 
 if __name__ == "__main__":
