@@ -296,6 +296,10 @@ class CostMap25D:
         hint_xy: Optional[Tuple[float, float]] = None,
         search_radius_px: float = 240.0,
         scale_candidates: Sequence[float] = (0.38, 0.45, 0.55, 0.65, 0.78, 0.92),
+        *,
+        min_confidence: float = 0.28,
+        min_margin: float = 0.06,
+        verify_halves: bool = True,
     ) -> Dict[str, object]:
         """Estimate player (x, y) on this world map by matching the circular minimap terrain."""
         return _localize_minimap(
@@ -304,6 +308,9 @@ class CostMap25D:
             hint_xy=hint_xy,
             search_radius_px=search_radius_px,
             scale_candidates=scale_candidates,
+            min_confidence=min_confidence,
+            min_margin=min_margin,
+            verify_halves=verify_halves,
         )
 
     def render_debug_overlay(

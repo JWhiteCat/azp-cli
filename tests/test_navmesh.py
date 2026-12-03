@@ -583,12 +583,91 @@ def _test_cli_integration() -> None:
         assert "--clearance-weight" in r_help.stdout and "--trace-out" in r_help.stdout, r_help.stdout
 
 
+def _test_minimap_localization_guards() -> None:
+    """Verify DoG terrain matching, blue+white icon masking, sub-pixel peak, margin & split-half guards."""
+    from azp import minimap as azp_minimap
+
+    # 1. Build a rich non-repeating synthetic 1920x1080 terrain map (varied roads, rivers, rocky patches)
+    rng = np.random.default_rng(42)
+    syn = np.full((1080, 1920, 3), (44, 88, 46), dtype=np.uint8)
+    syn_im = Image.fromarray(syn)
+    dr = ImageDraw.Draw(syn_im)
+    # Distinct curved rivers, diagonal roads & unique landmarks around (920, 520)
+    dr.line([(740, 360), (880, 470), (960, 520), (1100, 440)], fill=(172, 168, 112), width=18)
+    dr.line([(820, 660), (915, 540), (1040, 620)], fill=(65, 142, 158), width=22)
+    dr.ellipse([865, 455, 910, 495], fill=(118, 122, 118))
+    dr.polygon([(945, 470), (995, 495), (965, 545)], fill=(158, 152, 102))
+    dr.rectangle([830, 525, 875, 570], fill=(75, 130, 82))
+    # Add diverse background terrain elsewhere so global search has realistic distractors
+    for _ in range(45):
+        x0 = int(rng.integers(120, 1780))
+        y0 = int(rng.integers(120, 940))
+        rad = int(rng.integers(16, 48))
+        col = tuple(int(c) for c in rng.integers(55, 165, size=3))
+        dr.ellipse([x0 - rad, y0 - rad, x0 + rad, y0 + rad], fill=col)
+
+    cmap = navmesh.CostMap25D.bake_from_image(syn_im, name="loc_guard_map", cell_size=10)
+    srgb = cmap.map_rgb_small
+    assert srgb is not None
+
+    # Create a world frame whose minimap matches (920, 520) at scale=0.65 (ts = round(128*0.65) = 83 -> half-res 41.5 radius)
+    # In half-res map_rgb_small, (920, 520) is (460, 260)
+    ts_gt = 84
+    half_gt = ts_gt // 2
+    patch = srgb[260 - half_gt : 260 + half_gt, 460 - half_gt : 460 + half_gt]
+    mm_clean = np.asarray(Image.fromarray(patch).resize((128, 128), Image.Resampling.BILINEAR))
+    world_arr = np.full((1080, 1920, 3), (30, 40, 35), dtype=np.uint8)
+    cx, cy = azp_minimap.MM_CX, azp_minimap.MM_CY
+    world_arr[cy - 64 : cy + 64, cx - 64 : cx + 64] = mm_clean
+    # Overlay golden center arrow, bright white POI, and vivid blue quest lotus icon
+    world_arr[cy - 7 : cy + 8, cx - 7 : cx + 8] = (242, 200, 62)
+    world_arr[cy - 34 : cy - 22, cx + 22 : cx + 34] = (246, 246, 246)
+    world_arr[cy + 18 : cy + 32, cx - 34 : cx - 20] = (32, 138, 248)
+
+    res_ok = cmap.localize_minimap(Image.fromarray(world_arr), scale_candidates=(0.45, 0.55, 0.65, 0.78))
+    assert res_ok["ok"] is True, res_ok
+    assert res_ok["halves_verified"] is True, res_ok
+    assert res_ok["rejected_reason"] is None, res_ok
+    assert float(res_ok["peak_margin"]) >= 0.15, res_ok
+    assert abs(float(res_ok["x"]) - 920.0) <= 6.0 and abs(float(res_ok["y"]) - 520.0) <= 6.0, res_ok
+
+    # Same frame resized to 1280x720 (CloudShell 720p) should still localize accurately
+    res_720 = cmap.localize_minimap(
+        Image.fromarray(world_arr).resize((1280, 720), Image.Resampling.BILINEAR),
+        scale_candidates=(0.45, 0.55, 0.65, 0.78),
+    )
+    assert res_720["ok"] is True and res_720["halves_verified"] is True, res_720
+    assert abs(float(res_720["x"]) - 920.0) <= 8.0 and abs(float(res_720["y"]) - 520.0) <= 8.0, res_720
+
+    # 2. Ambiguous periodic terrain (identical repeated tiles) must be rejected via peak_margin
+    tile = patch.copy()
+    th, tw = tile.shape[:2]
+    rep_small = np.tile(tile, (540 // th + 1, 960 // tw + 1, 1))[:540, :960]
+    cmap_rep = _make_blank_costmap(name="rep_map", cell_size=10)
+    cmap_rep.map_rgb_small = rep_small
+    res_rep = cmap_rep.localize_minimap(Image.fromarray(world_arr), scale_candidates=(0.65,))
+    assert res_rep["ok"] is False and res_rep["rejected_reason"] == "ambiguous_peak", res_rep
+
+    # 3. Mismatched halves (left half from (920, 520), right half from (400, 300)) must fail split-half check
+    patch_other = srgb[150 - half_gt : 150 + half_gt, 200 - half_gt : 200 + half_gt]
+    mm_other = np.asarray(Image.fromarray(patch_other).resize((128, 128), Image.Resampling.BILINEAR))
+    mm_split = mm_clean.copy()
+    mm_split[:, 64:] = mm_other[:, 64:]
+    split_arr = np.full((1080, 1920, 3), (30, 40, 35), dtype=np.uint8)
+    split_arr[cy - 64 : cy + 64, cx - 64 : cx + 64] = mm_split
+    res_split = cmap.localize_minimap(Image.fromarray(split_arr), scale_candidates=(0.65,))
+    assert res_split["ok"] is False, res_split
+    assert res_split["halves_verified"] is False, res_split
+    assert res_split["rejected_reason"] in ("halves_disagree", "ambiguous_peak", "low_confidence"), res_split
+
+
 def run_tests() -> None:
     _test_edt_clearance_and_corridor_routing()
     _test_string_pulling_and_commit_dist()
     _test_nogo_zones_and_persistence()
     _test_push_through_self_healing()
     _test_corridor_aware_navigate_and_overlay()
+    _test_minimap_localization_guards()
     _test_cli_integration()
     print("ALL_NAVMESH_TESTS_PASSED")
 
