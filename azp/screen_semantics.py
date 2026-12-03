@@ -47,6 +47,8 @@ def _classify_interact_text(text: str) -> str:
         return "challenge"
     if any(k in t for k in ("乌咪", "星律", "调查", "奇波蛋")):
         return "collectible"
+    if any(k in t for k in ("帮助", "交给", "提交", "交付", "汇报", "倾听", "询问", "告诉", "寻找", "查看")):
+        return "quest"
     if any(k in t for k in ("交谈", "对话", "商店", "购买")):
         return "npc"
     if any(
@@ -109,12 +111,28 @@ def read_interact_prompt(
         items = ocr_res["items"]  # type: ignore[assignment]
         options = _interact_labels(items)
     primary = options[0] if options else ""
+    # Check if the left icon inside the primary [F] pill has the sky-blue quest lotus badge
+    arr1080 = _to_rgb_1080(arr)
+    icon_roi = arr1080[548:590, 1148:1196].astype(np.int16)
+    blue_px = int(
+        (
+            (icon_roi[:, :, 2] > 185)
+            & (icon_roi[:, :, 1] > 145)
+            & (icon_roi[:, :, 0] < 145)
+            & ((icon_roi[:, :, 2] - icon_roi[:, :, 0]) > 65)
+        ).sum()
+    )
+    is_quest_icon = blue_px >= 55
+    cat = _classify_interact_text(primary)
+    if is_quest_icon and cat in ("gather", "unknown") and not any(k in primary for k in ("商店", "购买", "灌木", "红茄", "树", "草", "花", "果", "矿")):
+        cat = "quest"
     return {
         "has_interact_f": has_f,
         "ratio": ratio,
         "options": options,
         "primary": primary,
-        "category": _classify_interact_text(primary),
+        "category": cat,
+        "is_quest_icon": is_quest_icon,
         "ocr_ms": ocr_res["elapsed_ms"],
         "raw": items,
     }
@@ -151,6 +169,7 @@ def detect_floating_markers(
         "challenge": ("hud_challenge", th_base),
         "wumi": ("hud_wumi", th_base),
         "egg": ("hud_egg", min(0.82, th_base + 0.03)),
+        "quest": ("hud_quest", max(0.76, th_base)),
     }
     # Exclude minimap (top-left), top HUD bar, right party list, bottom skill bar
     vp_roi = (120, 120, 1740, 910)

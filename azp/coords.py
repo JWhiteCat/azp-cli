@@ -187,6 +187,22 @@ UI_POINTS: Dict[str, Tuple[int, int, str]] = {
     "zuzanka_start": (1585, 910, "br"),
     "zuzanka_retry": (1135, 845, "bc"),
     "zuzanka_exit": (770, 845, "bc"),
+    # Quest Journal (J) & Quest Dialog / Handover
+    "quest_tab_main": (750, 984, "bc"),
+    "quest_tab_companion": (970, 984, "bc"),
+    "quest_tab_side": (1110, 984, "bc"),
+    "quest_tab_event": (1250, 984, "bc"),
+    "quest_map_pin_btn": (1312, 822, "br"),
+    "quest_track_btn": (1485, 822, "br"),
+    "map_quest_goto_btn": (1560, 1005, "br"),
+    "dialog_skip_btn": (1824, 45, "tr"),
+    "dialog_skip_no_remind": (890, 555, "center"),
+    "handover_submit_btn": (1598, 915, "br"),
+    "time_adjust_confirm_btn": (1090, 718, "center"),
+    "photo_shutter_btn": (1760, 540, "mr"),
+    "photo_save_btn": (1480, 978, "br"),
+    "photo_return_btn": (1870, 46, "tr"),
+    "map_unaccepted_track_btn": (1675, 1005, "br"),
 }
 
 # Top HUD red-dot icon centers in 1920x1080: (x, y, anchor)

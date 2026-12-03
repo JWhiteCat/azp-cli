@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import cloud_cmds, gameplay_cmds, input_cmds, nav_cmds, perception_cmds
+from . import cloud_cmds, gameplay_cmds, input_cmds, nav_cmds, perception_cmds, quest_cmds
 from .cloud_cmds import cmd_bg_explore, cmd_bg_snap, cmd_bg_test, cmd_cloud
 from .common import _build_cloud_config, _is_cloud, _load_frame_or_capture, _open_cloud, _out, add_global_cloud_args
 from .gameplay_cmds import (
@@ -76,6 +76,16 @@ from .perception_cmds import (
 )
 
 
+from .quest_cmds import (
+    cmd_quest_dialog,
+    cmd_quest_follow,
+    cmd_quest_list,
+    cmd_quest_status,
+    cmd_quest_track,
+    cmd_quest_warp,
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="azp",
@@ -89,6 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     nav_cmds.register_parsers(sub)
     perception_cmds.register_parsers(sub)
     cloud_cmds.register_parsers(sub)
+    quest_cmds.register_parsers(sub)
 
     return p
 
@@ -165,6 +176,12 @@ __all__ = [
     "cmd_nav_plan",
     "cmd_ocr",
     "cmd_pois",
+    "cmd_quest_dialog",
+    "cmd_quest_follow",
+    "cmd_quest_list",
+    "cmd_quest_status",
+    "cmd_quest_track",
+    "cmd_quest_warp",
     "cmd_read_f",
     "cmd_recover",
     "cmd_scan360",

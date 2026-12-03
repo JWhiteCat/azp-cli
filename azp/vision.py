@@ -260,7 +260,9 @@ def check_hud_state(img: Image.Image) -> Dict[str, object]:
     hp_strip = arr[996:1006, 830:1090]
     hp_above = arr[972:988, 830:1090]
     hp_below = arr[1014:1030, 830:1090]
-    hp_bright = float(((hp_strip[:, :, 0] > 180) & (hp_strip[:, :, 1] > 180) & (hp_strip[:, :, 2] > 180)).mean())
+    hp_white = (hp_strip[:, :, 0] > 180) & (hp_strip[:, :, 1] > 180) & (hp_strip[:, :, 2] > 180)
+    hp_shield = (hp_strip[:, :, 2] > 205) & (hp_strip[:, :, 1] > 170) & (hp_strip[:, :, 0] > 110) & ((hp_strip[:, :, 2].astype(np.int16) - hp_strip[:, :, 0].astype(np.int16)) > 35)
+    hp_bright = float((hp_white | hp_shield).mean())
     above_bright = float(((hp_above[:, :, 0] > 180) & (hp_above[:, :, 1] > 180) & (hp_above[:, :, 2] > 180)).mean())
     below_bright = float(((hp_below[:, :, 0] > 180) & (hp_below[:, :, 1] > 180) & (hp_below[:, :, 2] > 180)).mean())
     hp_contrast = float(hp_strip.mean()) - 0.5 * (float(hp_above.mean()) + float(hp_below.mean()))

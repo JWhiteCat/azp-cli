@@ -155,6 +155,67 @@ def estimate_player_heading(img) -> Optional[float]:
     return round((math.degrees(math.atan2(float(tip[0]), -float(tip[1]))) + 360.0) % 360.0, 1)
 
 
+def detect_minimap_quest_marker(img) -> Optional[Dict[str, object]]:
+    """Detect the tracked blue/cyan lotus quest marker on the circular minimap.
+
+    Matches both interior quest icons and outer-rim pinned quest pointers (r=10..86).
+    Returns ``{dx, dy, dist_px, bearing_deg, pixels, on_rim}`` or ``None``.
+    """
+    arr = vision.to_rgb_1080(img)
+    r = MM_R
+    sub = arr[MM_CY - r : MM_CY + r, MM_CX - r : MM_CX + r].astype(np.int16)
+    yy, xx = np.ogrid[-r:r, -r:r]
+    dist2 = xx * xx + yy * yy
+    ring = (dist2 <= (r - 2) ** 2) & (dist2 >= 10 ** 2)
+
+    # Vivid sky-blue / cyan quest lotus (night-proof B>155, distinguished from teal water via B-R>40 + white core)
+    blue = (
+        ring
+        & (sub[:, :, 2] > 155)
+        & (sub[:, :, 1] > 125)
+        & (sub[:, :, 0] < 160)
+        & ((sub[:, :, 2] - sub[:, :, 0]) > 40)
+    )
+    merged = ndimage.binary_dilation(blue, iterations=2)
+    labeled, n = ndimage.label(merged)
+
+    best: Optional[Dict[str, object]] = None
+    best_score = -1.0
+    for idx in range(1, n + 1):
+        comp = (labeled == idx) & blue
+        px = int(comp.sum())
+        if px < 22 or px > 520:
+            continue
+        ys, xs = np.where(comp)
+        w = int(xs.max() - xs.min() + 1)
+        h = int(ys.max() - ys.min() + 1)
+        if w > 44 or h > 44 or w < 6 or h < 6:
+            continue
+        # Quest lotus has a crisp white core inside its bounding box (unlike plain blue water or Star Veins)
+        patch = sub[int(ys.min()) : int(ys.max()) + 1, int(xs.min()) : int(xs.max()) + 1]
+        white_core = int(((patch[:, :, 0] > 190) & (patch[:, :, 1] > 200) & (patch[:, :, 2] > 210)).sum())
+        if white_core < 10:
+            continue
+        dx = float(xs.mean() - r)
+        dy = float(ys.mean() - r)
+        dist = math.hypot(dx, dy)
+        bearing = (math.degrees(math.atan2(dx, -dy)) + 360.0) % 360.0
+        # Strongly prefer high-white-core blue lotus components over ambient blue map icons
+        score = float(white_core) * 5.0 + float(min(px, 220))
+        if score > best_score:
+            best_score = score
+            best = {
+                "dx": round(dx, 1),
+                "dy": round(dy, 1),
+                "dist_px": round(dist, 1),
+                "bearing_deg": round(bearing, 1),
+                "pixels": px,
+                "white_core": white_core,
+                "on_rim": dist >= 64.0,
+            }
+    return best
+
+
 def is_home_ranch(img) -> bool:
     """Detect Home Ranch (星临者的家园): minimap player arrow visible, not loading, no combat skill bar."""
     st = vision.check_hud_state(img)
@@ -168,6 +229,7 @@ __all__ = [
     "MM_CY",
     "MM_R",
     "detect_minimap_pois",
+    "detect_minimap_quest_marker",
     "estimate_player_heading",
     "is_home_ranch",
 ]
