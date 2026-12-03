@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 import numpy as np
 from PIL import Image
 
+from azp.minimap import estimate_player_heading as _core_estimate_player_heading
+
 from . import input_ctl, vision
 from ._compat import ndimage
 from .bridge import BridgeClient
@@ -135,48 +137,10 @@ def detect_heading(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> Di
 
 
 def estimate_player_heading(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> Optional[float]:
-    """Estimate golden player-arrow direction using PCA and the narrower arrow tip."""
+    """Estimate golden player-arrow direction using normalized full-chevron bitmap IoU."""
     arr = vision.to_rgb_array(img)
     g = geom or geom_from_array(arr)
-    x1, y1, x2, y2 = g.map_box(MM_CX - 11, MM_CY - 11, MM_CX + 11, MM_CY + 11, anchor="tl")
-    crop = arr[y1:y2, x1:x2]
-    if crop.size == 0:
-        return None
-    sub = np.asarray(Image.fromarray(crop).resize((22, 22), Image.Resampling.BILINEAR)).astype(np.int16)
-    gold = (sub[:, :, 0] > 200) & (sub[:, :, 1] > 160) & (sub[:, :, 2] < 140)
-    if g.ui_scale < 0.75 or int(gold.sum()) < 22:
-        cloud_gold = (
-            (sub[:, :, 0] > 175)
-            & (sub[:, :, 1] > 145)
-            & (sub[:, :, 2] < 178)
-            & ((sub[:, :, 0] - sub[:, :, 2]) > 40)
-        )
-        if 12 <= int(cloud_gold.sum()) <= 150:
-            gold = cloud_gold
-    labeled, count = ndimage.label(gold)
-    candidates = []
-    for label in range(1, count + 1):
-        ys, xs = np.where(labeled == label)
-        if len(xs) >= 8:
-            candidates.append((((xs.mean() - 11) ** 2 + (ys.mean() - 11) ** 2), label))
-    if candidates:
-        gold = labeled == min(candidates)[1]
-    ys, xs = np.where(gold)
-    if len(xs) < 12 or len(xs) > 150:
-        return None
-    points = np.stack([xs, ys], axis=1).astype(np.float64)
-    centered = points - points.mean(axis=0)
-    _, axes = np.linalg.eigh(np.cov(centered.T))
-    major = axes[:, 1]
-    along = centered @ major
-    across = centered @ axes[:, 0]
-    positive, negative = across[along > 0], across[along < 0]
-    if len(positive) >= 3 and len(negative) >= 3:
-        sign = 1.0 if np.std(positive) < np.std(negative) else -1.0
-    else:
-        sign = 1.0 if np.mean(along ** 3) >= 0 else -1.0
-    tip = major * sign
-    return round(math.degrees(math.atan2(float(tip[0]), -float(tip[1]))) % 360.0, 1)
+    return _core_estimate_player_heading(arr, geom=g)
 
 
 def detect_pois(img: np.ndarray, geom: Optional[CanvasGeometry] = None) -> Dict[str, Any]:

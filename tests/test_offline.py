@@ -116,12 +116,35 @@ def run_tests() -> None:
     st_puz = vision.check_hud_state(_load("kibo_puz3.png"))
     assert st_puz["near_kibo_puzzle"] is True, st_puz
 
-    # 5. Minimap player heading & POI cluster detection
+    # 5. Minimap player heading (bitmap-IoU silhouette matcher) & POI cluster detection
     im_poi = _load("lake_puz2.png")
     heading = nav.estimate_player_heading(im_poi)
     pois = nav.detect_minimap_pois(im_poi)
     assert heading is not None and (320 <= heading <= 360 or 0 <= heading <= 20), heading
     assert len(pois) >= 1 and 250 <= pois[0]["bearing_deg"] <= 295, pois
+
+    # 5b. Full 8-bearing chevron IoU accuracy (no 180-deg flips) + symmetric blob rejection
+    from azp import minimap as _mm
+
+    for target_deg in (0, 45, 90, 135, 180, 225, 270, 315):
+        arr_h = Image.new("RGB", (1920, 1080), (35, 70, 40))
+        rad_h = np.deg2rad(target_deg)
+        verts = []
+        for vx, vy in ((0.0, -8.5), (6.5, 7.5), (0.0, 3.8), (-6.5, 7.5)):
+            rx = vx * float(np.cos(rad_h)) - vy * float(np.sin(rad_h))
+            ry = vx * float(np.sin(rad_h)) + vy * float(np.cos(rad_h))
+            verts.append((_mm.MM_CX + rx, _mm.MM_CY + ry))
+        ImageDraw.Draw(arr_h).polygon(verts, fill=(245, 205, 72))
+        est = _mm.estimate_player_heading(arr_h)
+        assert est is not None, target_deg
+        err = abs((est - target_deg + 180.0) % 360.0 - 180.0)
+        assert err <= 6.0, (target_deg, est, err)
+
+    blob_im = Image.new("RGB", (1920, 1080), (35, 70, 40))
+    ImageDraw.Draw(blob_im).ellipse(
+        [_mm.MM_CX - 6, _mm.MM_CY - 6, _mm.MM_CX + 6, _mm.MM_CY + 6], fill=(245, 205, 72)
+    )
+    assert _mm.estimate_player_heading(blob_im) is None, "Symmetric circular blob should be rejected"
 
     # 6. Home Ranch, confirm dialog & night-time dark grass non-loading check
     im_home = _load("home_ranch.png")

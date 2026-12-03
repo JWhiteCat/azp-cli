@@ -1,22 +1,143 @@
-"""Pure offline minimap perception (POI clustering, player heading PCA, Home Ranch detection).
+"""Pure offline minimap perception (POI clustering, bitmap-IoU player heading, Home Ranch detection).
 
-Uses only NumPy, PIL, ``azp.vision``, and ``azp._compat`` with zero Win32/macOS I/O imports.
+Uses only NumPy, PIL, ``azp.coords``, ``azp.vision``, and ``azp._compat`` with zero Win32/macOS I/O imports.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+from PIL import Image, ImageDraw
 
 from . import vision
 from ._compat import ndimage
+from .coords import CanvasGeometry
 
 # Minimap geometry on 1920x1080 client
 MM_CX = vision.MINIMAP_CX
 MM_CY = vision.MINIMAP_CY
 MM_R = vision.MINIMAP_R
+
+# Normalized arrow silhouette bank parameters (ported from AzurAssistant ArrowOrientation)
+_ARROW_NORM_SIZE = 48
+_ARROW_NORM_AREA = 220.0
+_POPCOUNT_LUT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)
+_ARROW_TEMPLATE_BANK: Optional[Tuple[np.ndarray, np.ndarray]] = None
+
+
+def _get_arrow_template_bank() -> Tuple[np.ndarray, np.ndarray]:
+    """Lazily build packed 48x48 arrow silhouette bitmasks over 180 bearings (2 deg step) x 18 shapes.
+
+    Includes 6 width/height ratios and 3 tail-notch depths so real game chevrons and softened 720p
+    silhouettes match their exact tip + tail notch without 180-degree PCA flips.
+    """
+    global _ARROW_TEMPLATE_BANK
+    if _ARROW_TEMPLATE_BANK is not None:
+        return _ARROW_TEMPLATE_BANK
+
+    ratios = (0.45, 0.55, 0.65, 0.75, 0.85, 0.95)
+    notches = (0.0, 0.15, 0.30)
+    base_polys: List[List[Tuple[float, float]]] = []
+    for ratio in ratios:
+        for notch in notches:
+            poly = [(0.0, -0.65), (-ratio / 2.0, 0.35), (0.0, 0.35 - notch), (ratio / 2.0, 0.35)]
+            a2 = 0.0
+            cx = 0.0
+            cy = 0.0
+            for idx in range(len(poly)):
+                x0, y0 = poly[idx]
+                x1, y1 = poly[(idx + 1) % len(poly)]
+                cross = x0 * y1 - x1 * y0
+                a2 += cross
+                cx += (x0 + x1) * cross
+                cy += (y0 + y1) * cross
+            area = abs(a2) * 0.5
+            cx /= 3.0 * a2
+            cy /= 3.0 * a2
+            scale = math.sqrt(_ARROW_NORM_AREA / area)
+            base_polys.append([((x - cx) * scale, (y - cy) * scale) for x, y in poly])
+
+    n_var = len(base_polys)
+    n_bytes = (_ARROW_NORM_SIZE * _ARROW_NORM_SIZE) // 8
+    packed = np.zeros((180, n_var, n_bytes), dtype=np.uint8)
+    counts = np.zeros((180, n_var), dtype=np.float32)
+    half = (_ARROW_NORM_SIZE - 1) / 2.0
+
+    for angle_idx in range(180):
+        rad = math.radians(angle_idx * 2.0)
+        cos_a, sin_a = math.cos(rad), math.sin(rad)
+        for var_idx, poly in enumerate(base_polys):
+            pts = [(x * cos_a - y * sin_a + half, x * sin_a + y * cos_a + half) for x, y in poly]
+            canvas = Image.new("L", (_ARROW_NORM_SIZE, _ARROW_NORM_SIZE), 0)
+            ImageDraw.Draw(canvas).polygon(pts, fill=255)
+            bits = np.packbits((np.asarray(canvas) > 0).ravel())
+            packed[angle_idx, var_idx] = bits
+            counts[angle_idx, var_idx] = float(_POPCOUNT_LUT[bits].sum())
+
+    _ARROW_TEMPLATE_BANK = (packed, counts)
+    return _ARROW_TEMPLATE_BANK
+
+
+def match_arrow_orientation(
+    binary_mask: np.ndarray,
+    *,
+    min_iou: float = 0.58,
+    min_margin: float = 0.03,
+) -> Tuple[Optional[float], float, float]:
+    """Match a binary player-arrow mask against normalized full-chevron bitmasks.
+
+    Returns ``(heading_deg_or_None, best_iou, margin)`` where ``0=North, 90=East, 180=South, 270=West``.
+    Rejects ambiguous silhouettes whose best bearing does not clearly beat non-adjacent directions
+    (> 60 deg away), preventing 180-degree heading flips.
+    """
+    ys, xs = np.where(binary_mask)
+    area = float(len(xs))
+    if area < 12.0 or area > 180.0:
+        return None, 0.0, 0.0
+
+    cx = float(xs.mean())
+    cy = float(ys.mean())
+    scale = math.sqrt(_ARROW_NORM_AREA / area)
+    inv_s = 1.0 / scale
+    half = (_ARROW_NORM_SIZE - 1) / 2.0
+    tx = cx - half * inv_s
+    ty = cy - half * inv_s
+
+    src_im = Image.fromarray((np.asarray(binary_mask, dtype=np.uint8) * 255), mode="L")
+    norm_im = src_im.transform(
+        (_ARROW_NORM_SIZE, _ARROW_NORM_SIZE),
+        Image.Transform.AFFINE,
+        (inv_s, 0.0, tx, 0.0, inv_s, ty),
+        resample=Image.Resampling.NEAREST,
+    )
+    obs_bits = np.packbits((np.asarray(norm_im) > 0).ravel())
+    obs_count = float(_POPCOUNT_LUT[obs_bits].sum())
+    if obs_count < 10.0:
+        return None, 0.0, 0.0
+
+    packed, counts = _get_arrow_template_bank()
+    inter = _POPCOUNT_LUT[packed & obs_bits].sum(axis=2).astype(np.float32)
+    iou = inter / np.maximum(1.0, obs_count + counts - inter)
+    scores = iou.max(axis=1)
+
+    best_idx = int(np.argmax(scores))
+    best_score = float(scores[best_idx])
+    idx_grid = np.arange(180)
+    angular_bins = np.minimum(np.abs(idx_grid - best_idx), 180 - np.abs(idx_grid - best_idx))
+    alt_score = float(scores[angular_bins > 30].max())
+    margin = best_score - alt_score
+
+    if best_score < min_iou or margin < min_margin:
+        return None, best_score, margin
+
+    left = float(scores[(best_idx - 1) % 180])
+    right = float(scores[(best_idx + 1) % 180])
+    denom = left - 2.0 * best_score + right
+    offset = max(-0.5, min(0.5, 0.5 * (left - right) / denom)) if denom < -1e-8 else 0.0
+    heading_deg = ((best_idx + offset) * 2.0) % 360.0
+    return heading_deg, best_score, margin
 
 
 def detect_minimap_pois(img) -> List[Dict[str, object]]:
@@ -91,68 +212,91 @@ def detect_minimap_pois(img) -> List[Dict[str, object]]:
     return pois
 
 
-def estimate_player_heading(img) -> Optional[float]:
-    """Estimate player golden arrow heading (0=North, 90=East, 180=S, 270=W) via PCA major axis + skewness.
+def _select_center_component(mask: np.ndarray, center: int) -> np.ndarray:
+    """Keep the connected component (>= 8 px) closest to ``(center, center)``."""
+    labeled, n = ndimage.label(mask)
+    if n <= 1:
+        return mask
+    best_lbl = 0
+    best_d2 = 1e9
+    for lbl_id in range(1, n + 1):
+        ly, lx = np.where(labeled == lbl_id)
+        if len(lx) < 8:
+            continue
+        d2 = float((lx.mean() - center) ** 2 + (ly.mean() - center) ** 2)
+        if d2 < best_d2:
+            best_d2 = d2
+            best_lbl = lbl_id
+    return (labeled == best_lbl) if best_lbl > 0 else mask
 
-    Using the 3rd central moment along the principal axis uniquely identifies the sharp acute nose tip
-    of the chevron and avoids 135-180 deg flips onto the rear wingtips.
+
+def estimate_player_heading(img, geom: Optional[CanvasGeometry] = None) -> Optional[float]:
+    """Estimate player golden/orange arrow heading (0=North, 90=East, 180=South, 270=West) via silhouette IoU.
+
+    Tries AzurAssistant's bright-orange minimap arrow threshold (resistant to tan camp/road terrain)
+    first, then falls back to golden & 720p H.264 chroma-shift thresholds, and fits the central
+    connected component against normalized full-chevron bitmasks including tail notches.
     """
-    low_res = hasattr(img, "size") and img.size[0] <= 1360
-    arr = vision.to_rgb_1080(img)
-    s = 11
-    sub = arr[MM_CY - s : MM_CY + s, MM_CX - s : MM_CX + s].astype(np.int16)
-    # Bright golden-yellow arrow body; isolate the connected component closest to minimap center (s, s)
-    # so nearby yellow fog-border lines or egg/boss icons cannot corrupt the arrow PCA.
-    gold = (sub[:, :, 0] > 200) & (sub[:, :, 1] > 160) & (sub[:, :, 2] < 140)
-    if low_res or int(gold.sum()) < 22:
-        # On 1280x720 CloudShell H.264 streams, bright golden arrow core chroma-shifts up to B~168;
-        # use yellow chroma separation (R - B > 40) to recover the full crisp arrowhead.
-        gold_cloud = (
-            (sub[:, :, 0] > 175)
-            & (sub[:, :, 1] > 145)
-            & (sub[:, :, 2] < 178)
-            & ((sub[:, :, 0] - sub[:, :, 2]) > 40)
-        )
-        if 12 <= int(gold_cloud.sum()) <= 150:
-            gold = gold_cloud
-    labeled, n = ndimage.label(gold)
-    if n > 1:
-        best_lbl = 0
-        best_d2 = 1e9
-        for lbl_id in range(1, n + 1):
-            ly, lx = np.where(labeled == lbl_id)
-            if len(lx) < 8:
-                continue
-            d2 = float((lx.mean() - s) ** 2 + (ly.mean() - s) ** 2)
-            if d2 < best_d2:
-                best_d2 = d2
-                best_lbl = lbl_id
-        if best_lbl > 0:
-            gold = labeled == best_lbl
-    ys, xs = np.where(gold)
-    if len(xs) < 12 or len(xs) > 150:
-        return None
-    pts = np.stack([xs, ys], axis=1).astype(np.float64)
-    centered = pts - pts.mean(axis=0)
-    cov = np.cov(centered.T)
-    _, eigvecs = np.linalg.eigh(cov)
-    major = eigvecs[:, 1]
-    minor = eigvecs[:, 0]
-    proj = centered @ major
-    perp = centered @ minor
-    # An arrowhead is always much narrower at its acute nose tip (~1.3 px std)
-    # than at its flared rear wings (~2.8 px std). Comparing transverse spread on
-    # each side of the centroid eliminates 180-deg flips where 3rd-moment skew is near 0.
-    pos_perp = perp[proj > 0]
-    neg_perp = perp[proj < 0]
-    if len(pos_perp) >= 3 and len(neg_perp) >= 3:
-        w_pos = float(np.std(pos_perp))
-        w_neg = float(np.std(neg_perp))
-        tip = major * (1.0 if w_pos < w_neg else -1.0)
+    rad = 12
+    crop_size = 2 * rad + 1
+    # Use exact minimap arrow center (144, 124) while remaining within 3px of MM_CX/MM_CY
+    cx_ref = MM_CX + 1
+    cy_ref = MM_CY + 3
+    if geom is not None:
+        arr = vision.to_rgb_array(img)
+        x1, y1, x2, y2 = geom.map_box(cx_ref - rad, cy_ref - rad, cx_ref + rad + 1, cy_ref + rad + 1, anchor="tl")
+        crop = arr[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        if crop.shape[:2] == (crop_size, crop_size):
+            sub = crop.astype(np.int16)
+        else:
+            sub = np.asarray(
+                Image.fromarray(crop).resize((crop_size, crop_size), Image.Resampling.BILINEAR),
+                dtype=np.int16,
+            )
+        low_res = geom.ui_scale < 0.75
     else:
-        skew = float(np.mean(proj ** 3))
-        tip = major * (1.0 if skew >= 0 else -1.0)
-    return round((math.degrees(math.atan2(float(tip[0]), -float(tip[1]))) + 360.0) % 360.0, 1)
+        if hasattr(img, "size"):
+            low_res = img.size[0] <= 1360
+        elif isinstance(img, np.ndarray) and img.ndim >= 2:
+            low_res = img.shape[1] <= 1360
+        else:
+            low_res = False
+        arr = vision.to_rgb_1080(img)
+        sub = arr[cy_ref - rad : cy_ref + rad + 1, cx_ref - rad : cx_ref + rad + 1].astype(np.int16)
+
+    r_ch, g_ch, b_ch = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    # 1. Primary: bright orange-gold minimap arrow (captures full arrow body even over bright tan camp terrain)
+    orange_mask = (
+        (r_ch >= 225) & (g_ch >= 100) & (g_ch <= 240) & (b_ch <= 190) & ((r_ch - b_ch) >= 45)
+    )
+    # 2. Secondary: classic bright golden-yellow mask (handles softer/pale yellow arrows)
+    gold_mask = (r_ch > 200) & (g_ch > 160) & (b_ch < 140)
+    # 3. Tertiary: 720p CloudShell H.264 chroma-shifted yellow mask (B up to ~178)
+    cloud_mask = (r_ch > 175) & (g_ch > 145) & (b_ch < 178) & ((r_ch - b_ch) > 40)
+
+    candidates = [orange_mask, gold_mask]
+    if low_res or int(gold_mask.sum()) < 22:
+        candidates.append(cloud_mask)
+
+    best_heading: Optional[float] = None
+    best_rank = -1.0
+    for raw_mask in candidates:
+        comp = _select_center_component(raw_mask, rad)
+        heading, iou, margin = match_arrow_orientation(comp)
+        if heading is not None:
+            # Prefer high IoU + strong directional margin; stop early on an unambiguous hit
+            rank = iou + 1.5 * margin
+            if rank > best_rank:
+                best_rank = rank
+                best_heading = heading
+            if iou >= 0.70 and margin >= 0.06:
+                break
+
+    if best_heading is None:
+        return None
+    return round(best_heading % 360.0, 1)
 
 
 def detect_minimap_quest_marker(img) -> Optional[Dict[str, object]]:
@@ -232,4 +376,5 @@ __all__ = [
     "detect_minimap_quest_marker",
     "estimate_player_heading",
     "is_home_ranch",
+    "match_arrow_orientation",
 ]
