@@ -4,8 +4,8 @@ All coordinates below are in **game client pixels (`1920×1080`)**, converted to
 
 ## 1. HUD, Vision & Minimap Calibration (`azp/vision.py`, `azp/minimap.py`, `azp/coords.py`)
 
-- **Open-World HP Bar, G-Card Fallback & Flight State (`is_flying`)**:
-  - HP bar at `x=830..1090, y=996..1006` (`ratio > 0.14`, vertical contrast `hp_luma - surr_luma > 24.0`, and above/below bright ratio `< 0.42` so bright cream menus like `Y` `星之旅录` / `山谷秘藏` / `建筑管理` never false-trigger `in_world_hud`; with bright-stone/snow fallback `hp_bright > 0.40 and gcard_std > 42.0 and q_luma_std > 28.0` so sunlit white floors/crystals stay `in_world_hud == True` while menus with `gcard_std < 10` remain `False`).
+- **Open-World HP Bar, Shield Overlay, G-Card Fallback & Flight State (`is_flying`)**:
+  - HP bar at `x=830..1090, y=996..1006` (`hp_white` OR sky-blue party shield overlay `B>205, G>170, R>110, B-R>35`, `ratio > 0.14`, vertical contrast `hp_luma - surr_luma > 24.0`, and above/below bright ratio `< 0.42` so bright cream menus like `Y` `星之旅录` / `山谷秘藏` / `建筑管理` never false-trigger `in_world_hud`; with bright-stone/snow fallback `hp_bright > 0.40 and gcard_std > 42.0 and q_luma_std > 28.0` so sunlit white floors/crystals stay `in_world_hud == True` while menus with `gcard_std < 10` remain `False`).
   - Open-world controls check: combat `Q` slot at `x=1600..1696, y=942..1038` (`std > 28.0`) **OR** bottom-center `G` Star-Bond card slot at `x=1158..1202, y=972..1025` (`std > 32.0`), which keeps `in_world_hud == True` during high-altitude flight when `Q` is hidden over smooth sky/water while staying `False` in Home Ranch (`gcard_std ~ 14..16`).
   - **`is_flying` Detection (Subtitle-Proof, Stale-Hint-Safe & Sunlit-Ground-Safe)**: Right-hand `[Ctrl]` (`降低高度`) white keycap pill at `x=1812..1864, y=591..619` (`> 0.18`; `~0.347` flying vs `0.000` ground/Wolf/Home Ranch) **OR** bounded bottom-right `"Space"` (`x=1718..1786, y=1030..1054`, `0.055 <= ratio <= 0.145`) + `"Shift"` (`x=1814..1882, y=1030..1054`, `0.045 <= ratio <= 0.135`) circle-button captions, gated by `not ground_combat_bar` (`q_luma_std > 28.0 and 0.018 <= q_lbl_w <= 0.20 and 0.030 <= gshift_lbl_w <= 0.22` at `x=1510..1580, y=1030..1054`, which is `0.052–0.099` on ground vs `0.000` during active flight) so stale post-dismount `[Ctrl]` hints never false-trigger `is_flying`.
   - **`is_reward_popup` & Loading Screen**: `获得` (`点击下方空白处关闭`) dark-backdrop centered radial glow (`top_mean < 55, bot_mean < 55, ctr_mean > 125, ctr_mean - top_mean > 80`) is detected by `vision.is_reward_popup()` and excluded from `is_loading_screen()`. Loading screens detect solid dark/light transitions, dark-navy night banners (`B >= G`, `mean < 42.0`, `std < 26.0`), or daytime warm-cream banners (`mean > 220.0`, `std < 22.0`) at `x=80..1840, y=820..1070`, gated by `not hp_bar_valid`.
@@ -122,4 +122,27 @@ Empirically verified on Windows 11 with elevated `AzurPromilia.exe` (`UnityWndCl
 | `PostMessage` `WM_KEYDOWN` | — | ❌ Ignored (`diff=0.01`) | Blocked by Unity Raw Input / `GameInputRawInputProxy.exe`. |
 | `ViGEmBus` Virtual Xbox 360 (`azp/gamepad.py`) | ✅ Switches to Xbox UI | ❌ Ignored (`mm_diff=0.25`) | Game mutes XInput when unfocused. |
 | Idle-Aware Cooperative (`coop-explore`) | ✅ Yields in ~30ms via `PhysicalInputMonitor` | ✅ Waits until physically idle | Uses read-only `WH_KEYBOARD_LL`/`WH_MOUSE_LL` (`INJECTED` flag filter) to distinguish physical user input from our own `SendInput`. |
-| AZP CloudShell (`--backend cloud`, `azp/cloud.py` / `azp/cloud_protocol.py` / `azp/backend.py`) | ✅ Works (~20–35ms `PrintWindow` + CDP) | ✅ Works (zero focus hijack, no Admin!) | Native C++20 WebView2 container (`1280×720`, `unadjustedMovement` raw input matching PC `~6.0 px/deg` yaw). Live-verified for full exploration, `hunt-pois`, `fly-bearing`, `寻觅潜影`, `solve-cabbage`, and reward claiming while desktop stays completely untouched. |
+| AZP CloudShell (`--backend cloud`, `azp/cloud.py` / `azp/cloud_protocol.py` / `azp/backend.py`) | ✅ Works (~20–35ms `PrintWindow` + CDP) | ✅ Works (zero focus hijack, no Admin!) | Native C++20 WebView2 container (`1280×720`, `unadjustedMovement` raw input matching PC `~6.0 px/deg` yaw). Live-verified for full exploration, side quests (`quest-*`), `hunt-pois`, `fly-bearing`, `寻觅潜影`, `solve-cabbage`, and reward claiming while desktop stays completely untouched. |
+
+## 7. Quest Journal (`J`), Dialog/Handover, Time-Adjust, Photo Mode & Workbench (`azp/quests.py`, `azp/coords.py`)
+
+- **Quest Journal (`J`)**:
+  - Bottom category tabs (`y=984`): `星之旅谣` Main `(750, 984)`, `偕绊任务` Companion `(970, 984)`, `长路余音` Side `(1110, 984)` (shifts left to `~936, 984` when Tab 4 is expanded), `活动任务` Event `(1250, 984)`.
+  - Left quest list (`x=210..560, y=110..910`, row pitch `~73.5px`, top row center `y=159.5`): does **not** respond to mouse wheel scroll — drag `(360, 750) -> (360, 200)` (`duration=0.45s`) to scroll pages.
+  - Action buttons: Map pin `(1312, 822)`, `追踪目标` / `取消追踪` `(1485, 822)`. Clicking `追踪目标` switches NPC phasing and opens the Adventure Map centered on the quest with **`前往 (1560, 1005)`** in the right drawer → confirm modal **`确认 (1245, 660)`** warps directly to the nearest Star Vein (both cross-region and same-region!).
+  - Unaccepted regional side quests on the Adventure Map (`M`) appear as hexagonal **blue `?`** icons (e.g., `驮驮龙大调查`); clicking one opens a right drawer with **`追踪 (1675, 1005)`**.
+- **Dialog, Skip, Handover & Lore Books (`quest-dialog`)**:
+  - Top-right `|> AUTO` `(1640..1750, 25..66)` + `>> SKIP` `(1760..1895, 25..66)` button center `(1824, 45)`. First skip per login displays a confirm modal with `本次登录不再提示 (890, 555)` + `确认 (1245, 660)`.
+  - Right-side dialogue choices (`x=1390..1820, y=520..760`, white translucent bars, `bright > 195` ratio `0.10..0.65`) are selectable directly by pressing **`F`** (`select_choice_f`).
+  - Item handover panel (`提交`): right-hand translucent white panel (`bg_light > 0.78`) with dark submit pill **`(1598, 915)`**.
+  - Black-screen narration cards (`向XX解释了...`) mimic `loading: true` but wait for `Space` / click `(960, 820)`.
+  - Static lore books (`《弗利斯建城史考》`) / commission boards (`《甘泉的恩惠》`) have dark backdrops that can mimic `>> SKIP`; checking `static_streak >= 3` before `click_skip` exits cleanly via `Esc`.
+- **In-Game Time Adjust (`前往调整时间`)**:
+  - Pressing `V` while a time-gated quest is tracked opens the clock slider **pre-set to the required hour** (e.g., `次日8:00`); click golden **`确定 (1090, 718)`** and wait `~4.5s`.
+- **Quest Photo Mode (`帮游客拍照`)**:
+  - Pan camera via `drag` on viewport until top banner turns cyan **`✓ 已将镜头转移至正确位置`** → shutter **`(1760, 540)`** → preview **`保存 (1480, 978)`** → return **`(1870, 46)`**.
+- **Home Ranch Workbench (`工作台`) Quest Crafting**:
+  - Open `[F] 工作台` → `冒险` tab `(1065, 195)` → quest blueprint (blue lotus badge, typically Slot #2 `(712, 338)`) → `开始生产 (1568, 905)` (~4s per item) → `Esc` → `[F] 收取` → dismiss `(960, 920)`.
+- **3D & Minimap Quest Lotus Markers**:
+  - 3D floating marker: `templates/hud_quest.png` (40×40 template, `detect_floating_markers(kinds=("quest",))` matches at `0.81–0.98`).
+  - Minimap blue lotus (`detect_minimap_quest_marker` in `azp/minimap.py`): night-proof `B>155, G>125, R<160, B-R>40` with crisp white petal core (`R>190, G>200, B>210`, `white_core >= 10`, weighted `5×` in candidate score to beat ambient Star Vein / blue `?` icons).

@@ -2,7 +2,7 @@
 
 Run all live-window or CloudShell commands inside `windows-mcp` `PowerShell` from the AZP project root (pass `timeout: 115` for multi-step loops). Global backend options: `--backend pc|cloud`, `--cloud-url <preset|url>`, `--cloud-width 1280`, `--cloud-height 720` (or env `AZP_BACKEND`, `AZP_CLOUD_*`).
 
-> **Architecture & Facade Note**: `azp.py` is a thin entrypoint/facade that delegates Windows CLI parsing & handlers to `azp/cli/` (`azp/cli/__init__.py`, `azp/cli/common.py`, `azp/cli/input_cmds.py`, `azp/cli/gameplay_cmds.py`, `azp/cli/nav_cmds.py`, `azp/cli/perception_cmds.py`, `azp/cli/cloud_cmds.py`), and on macOS delegates to `azp_macos/cli.py`. All existing package facades (`azp/cloud.py`, `azp/actions.py`, `azp/nav.py`, `azp/navmesh.py`, `azp/ocr_tpl.py`, `azp/detector.py`) remain backwards-compatible and re-export symbols from their underlying cohesive submodules (`azp/backend.py`, `azp/coords.py`, `azp/minimap.py`, `azp/cloud_protocol.py`, `azp/cloud_config.py`, `azp/rewards.py`, `azp/world_ops.py`, `azp/flight.py`, `azp/poi_hunter.py`, `azp/navmesh_memory.py`, `azp/navmesh_bake.py`, `azp/navmesh_planner.py`, `azp/navmesh_localize.py`, `azp/navmesh_runner.py`, `azp/ocr_engine.py`, `azp/screen_semantics.py`, `azp/recovery.py`, `azp/detector_yolo.py`, `azp/detector_cv.py`, `azp/detector_dataset.py`).
+> **Architecture & Facade Note**: `azp.py` is a thin entrypoint/facade that delegates Windows CLI parsing & handlers to `azp/cli/` (`azp/cli/__init__.py`, `azp/cli/common.py`, `azp/cli/input_cmds.py`, `azp/cli/gameplay_cmds.py`, `azp/cli/nav_cmds.py`, `azp/cli/quest_cmds.py`, `azp/cli/perception_cmds.py`, `azp/cli/cloud_cmds.py`), and on macOS delegates to `azp_macos/cli.py`. All existing package facades (`azp/cloud.py`, `azp/actions.py`, `azp/nav.py`, `azp/navmesh.py`, `azp/ocr_tpl.py`, `azp/detector.py`) remain backwards-compatible and re-export symbols from their underlying cohesive submodules (`azp/backend.py`, `azp/coords.py`, `azp/minimap.py`, `azp/quests.py`, `azp/cloud_protocol.py`, `azp/cloud_config.py`, `azp/rewards.py`, `azp/world_ops.py`, `azp/flight.py`, `azp/poi_hunter.py`, `azp/navmesh_memory.py`, `azp/navmesh_bake.py`, `azp/navmesh_planner.py`, `azp/navmesh_localize.py`, `azp/navmesh_runner.py`, `azp/ocr_engine.py`, `azp/screen_semantics.py`, `azp/recovery.py`, `azp/detector_yolo.py`, `azp/detector_cv.py`, `azp/detector_dataset.py`).
 
 ## AZP CloudShell Backend (`--backend cloud`, Pure Background Zero-Focus-Hijack)
 | Command | Module | Purpose |
@@ -61,6 +61,16 @@ Run all live-window or CloudShell commands inside `windows-mcp` `PowerShell` fro
 | `python azp.py solve-zuzanka [--max-drops 12] [--lead 0.23]` | `cli/gameplay_cmds`, `minigames` | 100Hz `BitBlt` real-time CV solver for `搭建祖赞卡之梯` |
 | `python azp.py solve-race [--max-sec 65] [--gain 0.28] [--restart] [--model <onnx>]` | `cli/gameplay_cmds`, `minigames`, `detector_cv` / `detector_yolo` (via `detector`) | 25Hz `BitBlt` steering solver for `坐骑挑战` (ONNX YOLO or upgraded anti-crystal CV) |
 | `python azp.py solve-cabbage [--max-sec 50] [--gain 0.22] [--model <onnx>]` | `cli/gameplay_cmds`, `minigames`, `detector_cv` / `detector_yolo` (via `detector`) | Fast (~27ms/frame) night-sky-proof & 720p-CloudShell-proof `R`-sonar blue-badge + lime-seed chaser for `变身菜鸡` (fast CV default; `--model` opt-in for ONNX YOLO) |
+
+## Side-Quest Automation (`quest-*`)
+| Command | Module | Purpose |
+| --- | --- | --- |
+| `python azp.py quest-status [--frame <png>] [--no-ocr]` | `cli/quest_cmds`, `quests`, `minimap`, `screen_semantics` | Inspect left HUD quest tracker, minimap blue lotus (`detect_minimap_quest_marker`), 3D lotus (`templates/hud_quest.png`), `[F]` prompt, SKIP & handover state |
+| `python azp.py quest-list [--tab side\|main\|companion\|event] [--pages 2] [--keep-open]` | `cli/quest_cmds`, `quests` | Open Quest Journal (`J`), switch bottom tab, drag-scroll left list (`360,750 -> 360,200`) and OCR all visible quests |
+| `python azp.py quest-track [query] [--row N] [--tab side] [--pages 3] [--keep-map]` | `cli/quest_cmds`, `quests` | Fuzzy-match quest title/region (or click 1-based `--row` on page 0) and click `追踪目标 (1485, 822)` |
+| `python azp.py quest-warp [query] [--row N] [--timeout 22]` | `cli/quest_cmds`, `quests`, `world_ops` | Track quest (if given) and warp via map `前往 (1560, 1005)` → `确认 (1245, 660)` or nearest active Star Vein |
+| `python azp.py quest-dialog [--max-steps 25] [--no-skip] [--delay 0.9]` | `cli/quest_cmds`, `quests` | Smart dialogue/cutscene/handover/lore-book handler: `>> SKIP`, skip-confirm `不再提示`, branch `[F]`, `提交` handover, black-card Space advance, and 3-frame static `Esc` |
+| `python azp.py quest-follow [--steps 10] [--fly] [--no-combat] [--no-dialog] [--snap-dir <dir>]` | `cli/quest_cmds`, `quests`, `flight`, `actions` | Closed-loop follower for tracked quest: 3D lotus + minimap bearing, `--fly` wall-hop & auto-land, ambient shop/`奇波对决`/`织补星律` exclusion, `V` time-adjust (`前往调整时间`), combat & dialog |
 
 ## Template Matching, RapidOCR & ONNX YOLO Perception
 | Command | Module | Purpose |

@@ -12,14 +12,14 @@ macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专�
 
 ### 命令行入口与域拆分
 - [azp.py](azp.py)：轻量统一命令行入口与兼容门面（macOS 自动转交 `azp_macos/cli.py`，支持 `--backend pc|cloud` 及别名 `cloud_web`/`cloudweb`，`AZP_BACKEND`/`AZP_CLOUD_*` 环境变量，惰性加载子命令处理器）
-- [azp/cli/](azp/cli/)：Windows 域拆分 CLI 包 — [azp/cli/__init__.py](azp/cli/__init__.py)（`build_parser()` 与 `main()`）、[azp/cli/common.py](azp/cli/common.py)（全局 Cloud 参数与公共辅助）、[azp/cli/input_cmds.py](azp/cli/input_cmds.py)（窗口/截屏/键鼠）、[azp/cli/gameplay_cmds.py](azp/cli/gameplay_cmds.py)（探索/领奖/家园/协作/小游戏）、[azp/cli/nav_cmds.py](azp/cli/nav_cmds.py)（导航/飞行/POI 清扫/2.5D 寻路）、[azp/cli/perception_cmds.py](azp/cli/perception_cmds.py)（视觉/OCR/异常恢复/YOLO）、[azp/cli/cloud_cmds.py](azp/cli/cloud_cmds.py)（CloudShell 生命周期与后台手柄探测）
+- [azp/cli/](azp/cli/)：Windows 域拆分 CLI 包 — [azp/cli/__init__.py](azp/cli/__init__.py)（`build_parser()` 与 `main()`）、[azp/cli/common.py](azp/cli/common.py)（全局 Cloud 参数与公共辅助）、[azp/cli/input_cmds.py](azp/cli/input_cmds.py)（窗口/截屏/键鼠）、[azp/cli/gameplay_cmds.py](azp/cli/gameplay_cmds.py)（探索/领奖/家园/协作/小游戏）、[azp/cli/nav_cmds.py](azp/cli/nav_cmds.py)（导航/飞行/POI 清扫/2.5D 寻路）、[azp/cli/quest_cmds.py](azp/cli/quest_cmds.py)（支线任务列表/追踪/传送/对话交物/闭环跟随）、[azp/cli/perception_cmds.py](azp/cli/perception_cmds.py)（视觉/OCR/异常恢复/YOLO）、[azp/cli/cloud_cmds.py](azp/cli/cloud_cmds.py)（CloudShell 生命周期与后台手柄探测）
 
 ### 跨平台纯核心基础层（零 Win32 / macOS I/O 依赖）
 - [azp/_compat.py](azp/_compat.py)：基于 OpenCV/NumPy 的 `scipy.ndimage` / `scipy.signal` 兼容层（`azp_macos/_compat.py` 为兼容重导出垫片）
 - [azp/coords.py](azp/coords.py)：基于锚点的响应式坐标映射（`CanvasGeometry`、`infer_anchor`、`UI_POINTS` 及轮盘/星之旅录/红点坐标常量；`azp_macos/coords.py` 为兼容重导出垫片）
 - [azp/backend.py](azp/backend.py)：零 Win32 依赖的活跃后端协议与注册表（`BackendProtocol`、`get_active_backend` / `use_backend` / `is_cloud_active`）
-- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含 `Q` 技能槽 / 高空飞行 `G` 卡槽与亮白石面兜底、结合 `Q` 与地面 `Shift` 键帽防残留 `[Ctrl]` 误判的飞行态检测 `is_flying`、`获得` 暗底居中高光弹窗 `is_reward_popup` 识别与防加载屏误判，以及非战斗血条绯红扣血检测 `hazard_vignette`）/ 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条（含 `y=80..740` 顶部世界头目大血条）/ 顶部红点 / 截图后处理与 UID 打码（`to_rgb_1080`、`postprocess_capture`、`mask_uid_image`）
-- [azp/minimap.py](azp/minimap.py)：纯离线小地图感知（POI 连通域聚类、自动适配 CloudShell 720p H.264 柔化白标 `192`+低饱和度阈值、PCA 窄尖端玩家朝向估计 + 720p 金箭头色偏兜底、`is_home_ranch` 家园判定）
+- [azp/vision.py](azp/vision.py)：1920×1080 校准的大世界 HUD（含护盾天蓝血条兼容、`Q` 技能槽 / 高空飞行 `G` 卡槽与亮白石面兜底、结合 `Q` 与地面 `Shift` 键帽防残留 `[Ctrl]` 误判的飞行态检测 `is_flying`、`获得` 暗底居中高光弹窗 `is_reward_popup` 识别与防加载屏误判，以及非战斗血条绯红扣血检测 `hazard_vignette`）/ 夜间蓝黑与日间浅白加载屏 / `[F]` 交互条 / 奇波解谜发光与 `[Q]` 提示徽标 / 确认弹窗 / 战斗血条（含 `y=80..740` 顶部世界头目大血条）/ 顶部红点 / 截图后处理与 UID 打码（`to_rgb_1080`、`postprocess_capture`、`mask_uid_image`）
+- [azp/minimap.py](azp/minimap.py)：纯离线小地图感知（POI 连通域聚类、自动适配 CloudShell 720p H.264 柔化白标 `192`+低饱和度阈值、PCA 窄尖端玩家朝向估计 + 720p 金箭头色偏兜底、抗夜间与星脉误判的蓝莲花任务标 `detect_minimap_quest_marker`、`is_home_ranch` 家园判定）
 
 ### 跨平台感知与 2.5D 寻路（去重纯核心 + 平台门面）
 - **2.5D 大地图寻路**：纯核心拆分为 [azp/navmesh_memory.py](azp/navmesh_memory.py)（在线障碍记忆、轨迹、3D 传送门与静态多边形禁行区 No-Go）、[azp/navmesh_bake.py](azp/navmesh_bake.py)（大地图语义代价网格烘焙与禁行区栅格化）、[azp/navmesh_planner.py](azp/navmesh_planner.py)（EDT 净空走廊权重、8 邻域 A\* / Dijkstra 寻路、净空约束拉直与反死锁 `push_through` 自愈）、[azp/navmesh_localize.py](azp/navmesh_localize.py)（锚点感知小地图地形定位与调试轨迹叠加）；由 [azp/navmesh_runner.py](azp/navmesh_runner.py) + [azp/navmesh.py](azp/navmesh.py)（Windows 门面）与 [azp_macos/navmesh.py](azp_macos/navmesh.py)（macOS 门面）封装闭环执行（`nav-bake` / `nav-plan` / `nav-obstacle` / `nav-localize` / `nav-goto`，支持 `ground` / `fly` 双层模式）
@@ -40,6 +40,7 @@ macOS 上的 `python azp.py` 会自动路由至 `azp_macos/cli.py`，通过专�
 - [azp/nav.py](azp/nav.py)：导航门面，提供地面按罗盘方位导航（`goto-bearing`，含 `95°` 180° 翻转护栏）与不依赖自定义排布的 9 格菱形奇波轮盘自动求解（`solve-puzzle`），并重导出 `azp/minimap.py`、`azp/flight.py` 与 `azp/poi_hunter.py`
 - [azp/flight.py](azp/flight.py)：**3D 自由飞行导航（`fly-bearing`，校准 `5.8/5.5 px/deg` 飞行偏航闭环 + `W+Space` 斜爬坡 + 永不按 `S` + 毒雾扣血熔断）与零坠伤安全降落（`land`）**
 - [azp/poi_hunter.py](azp/poi_hunter.py)：**闭环小地图 POI 自动清扫（`hunt-pois`，遇崖切飞行、不可达跳过记忆、周期 `Tab` 探索扫描、自动解谜/建设施/跳过已建建筑/清怪拾取/人工让权）与 `Tab` 探索声呐 3D 悬浮标追踪拾取（`tab-scan` / `tab-loot`，严格不触发 `G` 抓奇波）**
+- [azp/quests.py](azp/quests.py)：**支线任务感知与闭环自动化**（`quest-status` / `quest-list` / `quest-track` 含 720p 模糊匹配与 `--row` 行号定位 / `quest-warp` 跨区与同区最近星脉一键传送 / `quest-dialog` 含半透明 `AUTO`+`SKIP` 识别、跳过确认不再提示、对话分支 `[F]`、黑屏旁白推进、道具交付 `提交` 与典籍面板 `Esc` 退出 / `quest-follow` 结合 `templates/hud_quest.png` 3D 蓝莲花标与小地图方位、自动飞行越障、屏蔽路边商店/奇波对决、`V` 一键调整次日时间与自动战斗对话）
 - [azp/minigames.py](azp/minigames.py)：100Hz/25Hz `BitBlt` / CloudShell `PrintWindow` 实时视觉小游戏求解器（`solve-zuzanka` 11/12 三星通关、`solve-race` 坐骑挑战支持 ONNX YOLO 或抗水晶山白核 CV、`solve-cabbage` 变身菜鸡默认 27ms 抗夜空 `R` 声呐蓝标 CV + `--model` 可选 ONNX YOLO）
 - [azp/bg_play.py](azp/bg_play.py)：PC 端 `PrintWindow` + `ViGEmBus` 虚拟手柄后台探测模块（`bg-test` / `bg-explore`）
 - [azp/coop.py](azp/coop.py)：PC 端空闲协作探索模块（`coop-explore`，`PhysicalInputMonitor` 区分物理操作与注入 `SendInput`，人工动键鼠 ~30ms 内松键让权，支持自动退出家园）
@@ -133,7 +134,15 @@ python azp.py yolo-init-dataset --max-images 120            # 从 snaps/ 自动�
 python azp.py yolo-prelabel                                 # 使用模板+CV 自动生成初始 YOLO .txt 标注
 .venv-train\Scripts\python.exe scripts/train_yolo.py --epochs 50 --verify-azp-bench  # 在隔离 Py3.12 环境中训练 YOLO11n 并导出 models/azp_yolo.onnx
 
-# 5. 空闲协作、一键领奖与提交前工具
+# 5. 支线任务自动化（长路余音 / 跨区传送 / 智能对话交物 / 闭环跟随）
+python azp.py --backend cloud quest-list --tab side --pages 2         # 打开 J 任务日志并 OCR 读取长路余音列表
+python azp.py --backend cloud quest-track "林间白影"                  # 模糊匹配并追踪指定支线（亦支持 --row 1 绕过 OCR 错字）
+python azp.py --backend cloud quest-warp "甘泉的恩惠"                 # 一键追踪并传送至距离目标最近的已激活星脉（支持跨区与同区）
+python azp.py --backend cloud quest-status                            # 检视左侧 HUD 目标、小地图蓝莲花、3D 距离标与 [F] 交互提示
+python azp.py --backend cloud quest-dialog --max-steps 25             # 智能推进对话、点击 >> SKIP、勾选不再提示、选分支 [F]、提交道具与退出典籍
+python azp.py --backend cloud quest-follow --steps 6 --fly            # 闭环跟随当前追踪任务（3D 标/小地图导航、飞行越障、V 调整时间、自动战斗与对话）
+
+# 6. 空闲协作、一键领奖与提交前工具
 python azp.py coop-explore --idle-sec 15 --steps 20         # PC 端空闲协作探索（物理动键鼠 ~30ms 立即让权）
 python azp.py claim-daily                                   # 一键领取 F5 日常活跃 + F2 游记奖励
 python azp.py claim-journal                                 # 一键领取 Y 星之旅录各页签任务与积分里程碑
