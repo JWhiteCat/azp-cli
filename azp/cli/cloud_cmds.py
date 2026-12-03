@@ -102,7 +102,7 @@ def cmd_cloud(args: argparse.Namespace) -> None:
         return
 
     if action == "reconnect":
-        from azp import vision
+        from azp import ocr_tpl, vision
 
         gw = cb.find_window(auto_launch=True)
         t0 = time.monotonic()
@@ -111,26 +111,52 @@ def cmd_cloud(args: argparse.Namespace) -> None:
         img = cb.capture(gw=gw)
         hud = vision.check_hud_state(img)
         if not hud["in_world_hud"]:
-            # Dismiss idle timeout modal (e.g. code=1020) and click 开始游戏 (0..1 normalized coords)
-            cb.click(960.0 / 1920.0, 640.0 / 1080.0, normalized=True, gw=gw)
-            time.sleep(0.8)
-            cb.click(1550.0 / 1920.0, 965.0 / 1080.0, normalized=True, gw=gw)
-            stage = "clicked_start_game"
+            stage = "connecting"
+            use_ocr = ocr_tpl.is_ocr_available()
+            fallback_start = False
             clicked_journey = False
             while (time.monotonic() - t0) < timeout:
-                time.sleep(2.5)
                 img = cb.capture(gw=gw)
                 hud = vision.check_hud_state(img)
                 if hud["in_world_hud"]:
                     stage = "in_world"
                     break
                 elapsed = time.monotonic() - t0
-                if not clicked_journey and elapsed >= 22.0:
+                clicked_ocr = False
+                if use_ocr:
+                    items = ocr_tpl.ocr_roi(img, roi=(0, 0, 1920, 1080), min_score=0.50).get("items") or []
+                    for kw, st_name in (
+                        ("开始游戏", "clicked_start_game"),
+                        ("立即体验", "clicked_start_game"),
+                        ("继续游戏", "clicked_start_game"),
+                        ("重新连接", "clicked_reconnect"),
+                        ("开始旅程", "clicked_start_journey"),
+                        ("点击进入", "clicked_start_journey"),
+                        ("确认", "clicked_confirm"),
+                        ("确定", "clicked_confirm"),
+                    ):
+                        for item in items:
+                            if kw in str(item.get("text", "")):
+                                cx, cy = item["center"]
+                                cb.click(float(cx) / 1920.0, float(cy) / 1080.0, normalized=True, gw=gw)
+                                stage = st_name
+                                if st_name == "clicked_start_journey":
+                                    clicked_journey = True
+                                clicked_ocr = True
+                                break
+                        if clicked_ocr:
+                            break
+                elif not fallback_start and elapsed >= 3.0:
+                    cb.click(960.0 / 1920.0, 640.0 / 1080.0, normalized=True, gw=gw)
+                    time.sleep(0.8)
+                    cb.click(1550.0 / 1920.0, 965.0 / 1080.0, normalized=True, gw=gw)
+                    fallback_start = True
+                    stage = "clicked_start_game"
+                elif not use_ocr and not clicked_journey and elapsed >= 22.0:
                     cb.click(960.0 / 1920.0, 880.0 / 1080.0, normalized=True, gw=gw)
                     clicked_journey = True
                     stage = "clicked_start_journey"
-                elif clicked_journey and int(elapsed) % 10 == 0:
-                    cb.click(960.0 / 1920.0, 880.0 / 1080.0, normalized=True, gw=gw)
+                time.sleep(3.0 if clicked_ocr else 2.2)
         _out(
             {
                 "ok": bool(hud["in_world_hud"]),
