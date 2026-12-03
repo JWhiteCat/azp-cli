@@ -10,7 +10,7 @@
 
 ## 模块索引
 
-- **复用 `azp/` 跨平台纯核心**：`azp/_compat.py`、`azp/coords.py`（`azp_macos/_compat.py` / `azp_macos/coords.py` 重导出）、`azp/navmesh_memory.py`、`azp/navmesh_bake.py`、`azp/navmesh_planner.py`、`azp/navmesh_localize.py`（经由 `azp_macos/navmesh.py`）、`azp/detector_yolo.py`、`azp/detector_cv.py`、`azp/detector_dataset.py`（经由 `azp_macos/detector.py`）、`azp/ocr_engine.py`、`azp/screen_semantics.py`（经由 `azp_macos/ocr_tpl.py`）。
+- **复用 `azp/` 跨平台纯核心**：`azp/_compat.py`、`azp/coords.py`（`azp_macos/_compat.py` / `azp_macos/coords.py` 重导出）、`azp/minimap.py`（位图 IoU 玩家朝向估计，由 `azp_macos/nav.py` 委托调用）、`azp/navmesh_memory.py`、`azp/navmesh_bake.py`、`azp/navmesh_planner.py`、`azp/navmesh_localize.py`（经由 `azp_macos/navmesh.py`）、`azp/route_schema.py`、`azp/route_atlas.py`（支撑 `route-validate` / `route-locate` 路线校验与图集坐标定位，含非 16:9 宽屏等比 SIFT 配准）、`azp/detector_yolo.py`、`azp/detector_cv.py`、`azp/detector_dataset.py`（经由 `azp_macos/detector.py`）、`azp/ocr_engine.py`、`azp/screen_semantics.py`（经由 `azp_macos/ocr_tpl.py`）。
 - **桥接与浏览器传输**：`azp_macos/bridge_auth.py`、`azp_macos/bridge_client.py`、`azp_macos/bridge_server.py`、`azp_macos/bridge_launcher.py`、`azp_macos/bridge.py`（兼容门面）、`azp_macos/cdp_ws.py`、`azp_macos/isolated_chrome.py`、`azp_macos/cloud.py`。
 - **系统探针、画布与输入**：`azp_macos/os_probe.py`（CoreGraphics HID 空闲与前台应用探测）、`azp_macos/web_win.py`、`azp_macos/input_ctl.py`、`azp_macos/vision.py`。
 - **导航、玩法、清体力与 CLI**：`azp_macos/nav_common.py`、`azp_macos/actions.py`、`azp_macos/nav.py`、`azp_macos/minigames.py`、`azp_macos/crystal_session.py`、`azp_macos/crystal_ui.py`、`azp_macos/crystal_battle.py`、`azp_macos/crystals.py`、`azp_macos/cli_parsers.py`、`azp_macos/cli.py`。

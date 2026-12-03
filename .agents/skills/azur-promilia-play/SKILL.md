@@ -48,7 +48,7 @@ Always follow these four hard platform rules before sending any input:
    - **Web Floating-Ball Recommended Settings**: The cloud-game floating ball cannot switch resolution (resolution is controlled by CloudShell `--width`/`--height`); configure it to **原画 (Original Quality)**, **60帧 (60 FPS)**, **开启画质增强 (Enable Quality Enhancement)**, and **关闭网络状态显示 (Disable Network Status Overlay)**.
    - Uses `PrintWindow` (~20–55ms/frame) + `PostMessageW -> WebView2 CDP` (`unadjustedMovement` raw input pointer lock): runs **100% in background without stealing desktop focus or Administrator/UIPI elevation**, even when covered by user windows.
    - Manage lifecycle with `python azp.py cloud build|launch|status|close` and route any AZP subcommand via `python azp.py --backend cloud ...` (still run via `windows-mcp` `PowerShell` so `EnumWindows` sees the user desktop).
-   - CloudShell `1280×720` H.264 stream adaptations are built into `azp/minimap.py` & `azp/nav.py` (low-res minimap white POI threshold `192` + `sat < 42`, golden-arrow chroma-shift `B < 178`, `unadjustedMovement` yaw matching PC `~6.0 px/deg` with CloudShell settle timing), `azp/screen_semantics.py` (via `azp/ocr_tpl.py`, tight `[F]` pill OCR fallback), and `azp/detector_cv.py` (via `azp/detector.py`, night-sky-proof 720p `R`-sonar cabbage badge CV).
+   - CloudShell `1280×720` H.264 stream adaptations are built into `azp/minimap.py` & `azp/nav.py` (low-res minimap white POI threshold `192` + `sat < 42`, three-tier orange/gold/720p chroma-shift chevron bitmap-IoU heading `match_arrow_orientation`, `unadjustedMovement` yaw matching PC `~6.0 px/deg` with CloudShell settle timing), `azp/screen_semantics.py` (via `azp/ocr_tpl.py`, tight `[F]` pill OCR fallback), `azp/route_atlas.py` / `azp/route_runner.py` (sub-pixel DoG `AZTD` localization + 2× OCR map drawer verification + displacement-heading fallback), and `azp/detector_cv.py` (via `azp/detector.py`, night-sky-proof 720p `R`-sonar cabbage badge CV).
 
 ## 2. Core Open-World Exploration & Reward Workflow
 
@@ -89,11 +89,17 @@ python azp.py nav-goto --name wolf_north --start 352 585 --goal 630 530 --max-le
 python azp.py tab-scan                # triggers in-game Tab sonar scan and detects revealed 3D chest/challenge/wumi/egg markers + steer_dx
 python azp.py tab-loot --steps 10 --kinds chest wumi  # closed-loop Tab-sonar marker chaser (5s sonar cooldown, 720p steer damping, behind-camera 180° turn, elevated climb / curb mount-hop, auto-puzzle & combat, never presses G)
 python azp.py sweep-area --hops 4 --hop-sec 4.5       # multi-hop aerial sweeper combining fly-bearing + tab-loot + hunt-pois across a subregion (never presses G)
-python azp.py --backend cloud cloud reconnect --timeout 75  # recover from CloudShell idle disconnect (code=1020 -> 开始游戏 -> 开始旅程)
+python azp.py --backend cloud cloud reconnect --timeout 75  # RapidOCR-guided recovery from CloudShell idle disconnect (code=1020 -> 开始游戏 -> 开始旅程)
 python azp.py hud-markers             # detects chest/challenge/wumi/egg icons + OCRs distance (m) & steer_dx
 python azp.py read-f                  # OCRs active [F] prompt bar and classifies chest/facility/star_vein/challenge/gather
 python azp.py yolo-detect             # runs optional models/azp_yolo.onnx (zero PyTorch) or hybrid CV/template fallback
-python azp.py pois                    # minimap player heading (PCA narrow-tip) & clustered uncompleted POI bearings
+python azp.py pois                    # minimap player heading (48x48 full-chevron bitmap-IoU) & clustered uncompleted POI bearings
+
+# 5. AzurAssistant-compatible route validation, atlas localization & automated route execution (supports .json / dir / .zip)
+# Point AZP_ROUTE_ASSETS_DIR (or --assets-dir) to external user-provided maps.json + *.bin navigation indexes
+python azp.py route-validate routes/egg_pack.zip --assets-dir <nav_assets_dir>
+python azp.py --backend cloud route-locate --assets-dir <nav_assets_dir> [--local-map] [--sift]
+python azp.py --backend cloud route-run routes/egg_pack.zip --assets-dir <nav_assets_dir> [--dry-run] [--pickup|--no-pickup] [--start-index 0]
 ```
 - Prefer `nav-goto` (passing `--start <x> <y>` from your last Star Vein teleport or `nav-localize`; add `--mount` for ~1.75× Wolf speed or `--mode fly` once regional flying is unlocked) for multi-hundred-meter routing around lakes, cliffs, and red World Boss danger bubbles.
 - For **3D free flight** (unlocked at Sprout Valley Lv.2+, **recommended mount: `森彩灵蝶`**, `T` summons flying mount, `hud.is_flying` detected via right-hand `[Ctrl]` pill or bounded subtitle-proof `"Space"`+`"Shift"` captions):
@@ -162,7 +168,7 @@ Whenever encountering a new repeatable UI flow, puzzle, or minigame:
 Before concluding or committing:
 1. Run all offline regression test suites and CLI sanity check via `run_command` from the AZP project root:
    ```powershell
-   python tests/test_offline.py && python tests/test_cloud.py && python tests/test_navmesh.py && python azp.py --help
+   python tests/test_offline.py && python tests/test_cloud.py && python tests/test_navmesh.py && python tests/test_routes.py && python azp.py --help
    ```
 2. Verify live game is cleanly back in open-world HUD (`python azp.py status` or `bg-snap`).
 3. Release desktop control via `windows-mcp` `ControlStatus(release=true)`.
@@ -171,4 +177,4 @@ Before concluding or committing:
 
 Load these only when needed:
 - [UI Coordinates, CV Thresholds & Game Mechanics](./references/ui-coordinates-and-mechanics.md) — Calibrated 1920×1080 coordinates, Kibo wheel slots, mount wheel, menu buttons, Home Ranch exit dialog, Zuzanka/Cabbage/Race physics, and background input test matrix.
-- [AZP CLI Command Reference](./references/cli-reference.md) — Complete catalog of all 64 `azp.py` subcommands (PC, CloudShell, 3D flight `fly-bearing`/`land`, autonomous `hunt-pois`, 2.5D A* navmesh, RapidOCR/templates, anomaly recovery, Home Ranch harvest, Y-Journal claim, and ONNX YOLO) and module responsibilities.
+- [AZP CLI Command Reference](./references/cli-reference.md) — Complete catalog of all 76 `azp.py` subcommands (PC, CloudShell, 3D flight `fly-bearing`/`land`, autonomous `hunt-pois`, 2.5D A* navmesh, AzurAssistant route execution `route-validate`/`route-locate`/`route-run`, RapidOCR/templates, anomaly recovery, Home Ranch harvest, Y-Journal claim, and ONNX YOLO) and module responsibilities.

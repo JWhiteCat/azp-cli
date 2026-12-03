@@ -27,6 +27,7 @@
 - 基础与坐标：`azp/_compat.py`、`azp/coords.py`、`azp/backend.py`
 - 视觉与小地图：`azp/vision.py`、`azp/minimap.py`
 - 2.5D 寻路核心：`azp/navmesh_memory.py`、`azp/navmesh_bake.py`、`azp/navmesh_planner.py`、`azp/navmesh_localize.py`
+- AzurAssistant 路线与图集定位核心：`azp/route_schema.py`、`azp/route_atlas.py`
 - 目标检测核心：`azp/detector_yolo.py`、`azp/detector_cv.py`、`azp/detector_dataset.py`
 - OCR 与语义感知核心：`azp/ocr_engine.py`、`azp/screen_semantics.py`
 - 纯标准库协议与配置：`azp/cloud_protocol.py`、`azp/cloud_config.py`
@@ -49,6 +50,8 @@
   - `input_cmds.py`（窗口/截屏/键鼠）
   - `gameplay_cmds.py`（探索/领奖/家园/协作/小游戏）
   - `nav_cmds.py`（导航/飞行/POI 清扫/2.5D 寻路）
+  - `route_cmds.py`（AzurAssistant 路线校验/图集定位/自动执行）
+  - `quest_cmds.py`（支线任务列表/追踪/传送/对话/跟随）
   - `perception_cmds.py`（视觉/OCR/异常恢复/YOLO）
   - `cloud_cmds.py`（CloudShell 生命周期与后台探测）
   - 公共参数与输出辅助放入 `azp/cli/common.py`
@@ -111,6 +114,7 @@ ruff check .
 python tests/test_offline.py
 python tests/test_cloud.py
 python tests/test_navmesh.py
+python tests/test_routes.py
 
 # 3. macOS 离线回归与单元测试套件（无 Chrome 时自动跳过端到端用例）
 python tests/macos/test_offline.py

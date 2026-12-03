@@ -54,17 +54,25 @@ python azp.py nav-plan --name demo --start 430 480 --goal 1500 500 --show-cleara
 
 `nav-goto --trace-out snaps/route.png` 导出规划路线和实际轨迹。代价图支持净空加权、禁行区、动态障碍和旧版缓存。
 
+也支持直接校验 AzurAssistant 路线（单 `.json` / 目录 / `.zip`）并借助用户自备导航图集索引（通过 `--assets-dir` 或 `AZP_ROUTE_ASSETS_DIR` 指定）定位全图坐标（`--local-map` 支持非 16:9 宽屏等比 SIFT 配准）：
+
+```bash
+python azp.py route-validate routes/pack.zip --assets-dir <nav_assets_dir>
+python azp.py route-locate --assets-dir <nav_assets_dir> [--local-map] [--sift]
+```
+
 ## 模块架构
 
 `azp_macos/` 负责 macOS 上的 Chrome/CDP 通信、系统探针、Web 玩法与 CLI 调度，核心算法复用 `azp/` 下零平台 I/O 依赖的纯核心模块：
 
 - **本地桥接与浏览器传输**：`azp_macos/bridge_auth.py`（回环校验、源站匹配与令牌文件）、`azp_macos/bridge_client.py`（桥接 HTTP 客户端）、`azp_macos/bridge_server.py`（Chrome CDP 端口发现与 `BridgeState` 会话服务）、`azp_macos/bridge_launcher.py`（守护进程启停、文件锁与云会话启动）、`azp_macos/bridge.py`（对外兼容门面与模块入口）、`azp_macos/cdp_ws.py`（RFC-6455 WebSocket + CDP RPC）、`azp_macos/isolated_chrome.py`（独立用户目录管理）和 `azp_macos/cloud.py`（云游戏生命周期）。
 - **系统探针、画布与输入**：`azp_macos/os_probe.py`（CoreGraphics HID 空闲时长与前台应用 Bundle ID 检测）、`azp_macos/web_win.py`（画布几何读取、浏览器内缩放截屏与窗口尺寸调整）、`azp_macos/input_ctl.py`（CDP 键鼠与 WellLink 相对视角旋转）和 `azp_macos/vision.py`（任意宽高比响应式 HUD 与界面检测）。
-- **导航、玩法与 CLI**：`azp_macos/nav_common.py`（共享导航常量、角度差、中止原因与组合键保持，解除 `actions.py` 与 `nav.py` 的循环依赖）、`azp_macos/actions.py`、`azp_macos/nav.py`、`azp_macos/minigames.py`、`azp_macos/cli_parsers.py`（按 6 个功能域拆分的 argparse 子命令解析器）和 `azp_macos/cli.py`（命令分发入口）。
+- **导航、玩法与 CLI**：`azp_macos/nav_common.py`（共享导航常量、角度差、中止原因与组合键保持，解除 `actions.py` 与 `nav.py` 的循环依赖）、`azp_macos/actions.py`、`azp_macos/nav.py`（玩家朝向委托 `azp/minimap.py` 位图 IoU 模板匹配）、`azp_macos/minigames.py`、`azp_macos/cli_parsers.py`（按功能域拆分的 argparse 子命令解析器，含 `route-validate` / `route-locate`）和 `azp_macos/cli.py`（命令分发入口）。
 - **结晶清体力（`farm-crystal`）**：`azp_macos/crystal_session.py`（会话恢复与进入可操作界面）、`azp_macos/crystal_ui.py`（原画布坐标下的结晶萃取界面与倍率/体力读取）、`azp_macos/crystal_battle.py`（战斗执行至结算弹窗）和 `azp_macos/crystals.py`（体力预算控制与已核实领取闭环）。
 - **复用 `azp/` 纯核心与平台门面**：
-  - 基础与坐标：`azp/_compat.py`、`azp/coords.py`（通过 `azp_macos/_compat.py` 与 `azp_macos/coords.py` 保持兼容重导出）。
-  - 2.5D 寻路：`azp/navmesh_memory.py`、`azp/navmesh_bake.py`、`azp/navmesh_planner.py`、`azp/navmesh_localize.py`，由 `azp_macos/navmesh.py` 封装 macOS 闭环执行器。
+  - 基础、坐标与小地图：`azp/_compat.py`、`azp/coords.py`（通过 `azp_macos/_compat.py` 与 `azp_macos/coords.py` 保持兼容重导出）、`azp/minimap.py`（规范化 `48×48` 完整箭头轮廓位图 IoU 朝向估计，抗 180° 翻转与 720p 色偏）。
+  - 2.5D 寻路：`azp/navmesh_memory.py`、`azp/navmesh_bake.py`、`azp/navmesh_planner.py`、`azp/navmesh_localize.py`（对称 DoG 地形对比度、白/蓝图标掩码、次峰边距与分半验证），由 `azp_macos/navmesh.py` 封装 macOS 闭环执行器。
+  - AzurAssistant 路线与图集定位：`azp/route_schema.py`（支持单 `.json` / 目录 / `.zip` 路线包及外部 `--assets-dir` / `AZP_ROUTE_ASSETS_DIR` 目录解析）、`azp/route_atlas.py`（`AZTD` 小地图地形索引 + `AZMF` SIFT 宽屏等比配准，支撑 `route-validate` 与 `route-locate`）。
   - YOLO / CV 检测：`azp/detector_yolo.py`、`azp/detector_cv.py`、`azp/detector_dataset.py`，由 `azp_macos/detector.py` 封装门面。
   - OCR 与语义感知：`azp/ocr_engine.py`、`azp/screen_semantics.py`，由 `azp_macos/ocr_tpl.py` 结合 Web CDP 异常恢复封装门面。
 
