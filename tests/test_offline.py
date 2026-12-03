@@ -370,6 +370,95 @@ def run_tests() -> None:
     assert len(poi_hunter.DEFAULT_SWEEP_BEARINGS) >= 6
     assert callable(poi_hunter.sweep_area)
 
+    # 14. Quest automation, shielded HP bar, minimap blue lotus, 3D marker & CLI registration
+    from azp import cli as azp_cli
+    from azp import coords as azp_coords
+    from azp import minimap as azp_minimap
+    from azp import quests as azp_quests
+
+    # 14a. Shielded sky-blue HP bar over bright sunlit plaza stays in_world_hud=True
+    shielded = np.asarray(_load("lake_puz2.png").convert("RGB"), dtype=np.uint8).copy()
+    shielded[960:1045, 760:1145] = (210, 210, 210)
+    shielded[997:1005, 835:1085] = (145, 190, 240)  # sky-blue party shield overlay
+    shielded[972:1025, 1158:1202] = 20
+    shielded[980:1015, 1166:1194] = (60, 180, 235)
+    sh_hud = vision.check_hud_state(Image.fromarray(shielded))
+    assert sh_hud["in_world_hud"] is True and sh_hud["hp_bright_ratio"] > 0.45, sh_hud
+
+    # 14b. Minimap blue lotus detector (accepts high white-core lotus, rejects low-white-core blue water)
+    mm_syn = np.full((1080, 1920, 3), (45, 65, 50), dtype=np.uint8)
+    # Ambient blue water patch to the West (no white core -> rejected)
+    mm_syn[112:128, 92:108] = (70, 150, 215)
+    # True blue lotus marker to the East-South-East (dx=+42, dy=+18 -> bearing ~113 deg)
+    lx, ly = azp_minimap.MM_CX + 42, azp_minimap.MM_CY + 18
+    mm_syn[ly - 7 : ly + 8, lx - 7 : lx + 8] = (75, 165, 235)
+    mm_syn[ly - 2 : ly + 3, lx - 2 : lx + 3] = (230, 240, 250)  # 25px crisp white core
+    mm_q = azp_minimap.detect_minimap_quest_marker(Image.fromarray(mm_syn))
+    assert mm_q is not None and 100.0 <= mm_q["bearing_deg"] <= 126.0 and mm_q["white_core"] >= 14, mm_q
+
+    # 14c. 3D floating quest lotus template detection (templates/hud_quest.png)
+    hq_path = os.path.join(ROOT, "templates", "hud_quest.png")
+    assert os.path.isfile(hq_path), "Missing templates/hud_quest.png"
+    hq_arr = np.asarray(Image.open(hq_path).convert("RGB"), dtype=np.uint8)
+    syn_q3d = np.full((1080, 1920, 3), (65, 85, 70), dtype=np.uint8)
+    th_q, tw_q = hq_arr.shape[:2]
+    syn_q3d[400 : 400 + th_q, 1100 : 1100 + tw_q] = hq_arr
+    m3d = azp_quests.detect_quest_marker_3d(Image.fromarray(syn_q3d), use_ocr=False)
+    assert m3d is not None and m3d["kind"] == "quest" and m3d["score"] >= 0.90, m3d
+
+    # 14d. Dialog SKIP button (dark cutscene + translucent AUTO/SKIP over foliage), choices & handover panel
+    syn_skip = np.full((1080, 1920, 3), (95, 135, 60), dtype=np.uint8)
+    syn_skip[25:66, 1640:1750] = (72, 84, 54)   # translucent AUTO over green foliage
+    syn_skip[25:66, 1760:1895] = (74, 102, 36)  # translucent SKIP over green foliage
+    assert azp_quests.has_dialog_skip_button(Image.fromarray(syn_skip), use_ocr=False) is True
+    assert azp_quests.has_dialog_skip_button(_load("lake_puz2.png"), use_ocr=False) is False
+
+    syn_choice = np.full((1080, 1920, 3), (75, 82, 95), dtype=np.uint8)
+    syn_choice[550:595, 1410:1800] = (232, 234, 238)  # choice pill #1
+    syn_choice[610:655, 1410:1800] = (218, 222, 228)  # choice pill #2
+    assert azp_quests.has_dialog_choices(Image.fromarray(syn_choice)) is True
+    assert azp_quests.has_dialog_choices(_load("lake_puz2.png")) is False
+
+    syn_hand = np.full((1080, 1920, 3), (45, 50, 58), dtype=np.uint8)
+    syn_hand[260:780, 1280:1870] = (235, 235, 232)  # white translucent handover panel
+    syn_hand[880:950, 1370:1825] = (38, 42, 46)     # dark 提交 button
+    assert azp_quests.is_handover_panel(Image.fromarray(syn_hand)) is True
+    assert azp_quests.is_handover_panel(_load("lake_puz2.png")) is False
+
+    # 14e. Fuzzy quest title matching, row grouping & new quest UI coordinates + CLI parsers
+    assert azp_quests._fuzzy_quest_match("燃起篝火", "燃起篝火的准备") == 1.0
+    assert azp_quests._fuzzy_quest_match("燃起篝火", "燃起菁火的准备") >= 0.75
+    rows_parsed = azp_quests._parse_quest_list_rows(
+        [
+            {"text": "甘泉的恩惠", "center": [355.0, 147.0]},
+            {"text": "弗利斯城邦", "center": [345.0, 171.0]},
+            {"text": "指鹿为友", "center": [345.0, 221.0]},
+        ]
+    )
+    assert len(rows_parsed) == 2 and rows_parsed[0]["region"] == "弗利斯城邦", rows_parsed
+    for k in (
+        "quest_tab_side",
+        "quest_track_btn",
+        "map_quest_goto_btn",
+        "dialog_skip_btn",
+        "handover_submit_btn",
+        "time_adjust_confirm_btn",
+        "photo_shutter_btn",
+        "map_unaccepted_track_btn",
+    ):
+        assert k in azp_coords.UI_POINTS, f"Missing UI_POINT {k}"
+    parser = azp_cli.build_parser()
+    for argv in (
+        ["quest-status", "--no-ocr"],
+        ["quest-list", "--tab", "side", "--pages", "2"],
+        ["quest-track", "--row", "1"],
+        ["quest-dialog", "--max-steps", "10"],
+        ["quest-follow", "--steps", "5", "--fly"],
+        ["quest-warp", "--row", "1"],
+    ):
+        ns = parser.parse_args(argv)
+        assert callable(ns.func), argv
+
     # Test HybridDetector fallback + dataset scaffold + prelabel round-trip in temp dir
     hd = detector.HybridDetector(model_path=None)
     assert hd.backend_name == "hybrid_cv_template"
