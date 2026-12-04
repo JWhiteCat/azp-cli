@@ -82,6 +82,7 @@ def cmd_route_run(args: argparse.Namespace) -> None:
             arrive_px=args.arrive_px,
             dry_run=args.dry_run,
             idle_sec=args.idle_sec,
+            skip_stuck_waypoints=args.skip_stuck,
         )
         _out(res)
         return
@@ -100,6 +101,7 @@ def cmd_route_run(args: argparse.Namespace) -> None:
             arrive_px=args.arrive_px,
             dry_run=args.dry_run,
             idle_sec=args.idle_sec,
+            skip_stuck_waypoints=args.skip_stuck,
         )
         runs.append({"source_path": path, **res})
         if not res.get("ok"):
@@ -154,6 +156,7 @@ def register_parsers(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--arrive-px", type=float, default=None, help="Waypoint arrival radius in atlas pixels (default 4.5 PC / 6.0 cloud)")
     s.add_argument("--dry-run", action="store_true", help="Validate route and print planned steps without sending input")
     s.add_argument("--idle-sec", type=float, default=0.0, help="Wait for user idle and yield on physical input (PC mode)")
+    s.add_argument("--skip-stuck", action="store_true", help="Skip unreachable stuck waypoints and advance to next waypoint/teleport")
     s.add_argument("--continue-on-error", action="store_true", help="Continue remaining routes when executing a directory")
     s.set_defaults(func=cmd_route_run)
 

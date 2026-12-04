@@ -801,13 +801,13 @@ class RouteAtlasLocator:
 
             verified = False
             verify_detail = ""
+            use_near = hint_xy if (hint_xy is not None and (map_id == best_map.id or len(target_maps) == 1)) else None
             if peak.score >= min_score and eff_margin >= min_margin:
                 p_ok, p_pass, p_tot, _ = best_idx.verify_patches(query, peak, trim_occlusion=False)
                 if p_ok:
                     verified = True
                     verify_detail = f"patches:{p_pass}/{p_tot}"
                 else:
-                    use_near = hint_xy if (hint_xy is not None and map_id == best_map.id) else None
                     h_ok, h_err = best_idx.verify_split_halves(
                         query,
                         peak,
@@ -822,6 +822,22 @@ class RouteAtlasLocator:
                         if p2_ok:
                             verified = True
                             verify_detail = f"patches_trim:{p2_pass}/{p2_tot}"
+            elif use_near is not None and peak.score >= 0.42 and eff_margin >= 0.18:
+                # Continuity-constrained local tracking over sparse grass / icon-occluded minimaps
+                p_ok, p_pass, p_tot, _ = best_idx.verify_patches(query, peak, trim_occlusion=False)
+                if p_ok or (p_tot > 0 and p_pass >= 8):
+                    verified = True
+                    verify_detail = f"local_patches:{p_pass}/{p_tot}"
+                else:
+                    h_ok, h_err = best_idx.verify_split_halves(
+                        query,
+                        peak,
+                        near=use_near,
+                        radius=search_radius,
+                    )
+                    if h_ok or (h_err is not None and h_err <= 4.0):
+                        verified = True
+                        verify_detail = f"local_halves:{h_err:.1f}px"
 
             if verified and best_map.contains_xy(ax, ay):
                 return {

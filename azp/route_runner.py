@@ -70,7 +70,7 @@ def plan_map_drag(
     """
     sx, sy = transform.unproject(target_x, target_y)
     safe_x1, safe_x2 = 160.0, float(viewport_w) - 240.0
-    safe_y1, safe_y2 = 165.0, float(viewport_h) - 195.0
+    safe_y1, safe_y2 = 200.0, float(viewport_h) - 195.0
     if safe_x1 <= sx <= safe_x2 and safe_y1 <= sy <= safe_y2:
         return None
 
@@ -79,7 +79,7 @@ def plan_map_drag(
     dx = cx - sx
     dy = cy - sy
     dist = math.hypot(dx, dy)
-    max_stroke = 460.0
+    max_stroke = 560.0
     if dist > max_stroke:
         scale = max_stroke / dist
         dx *= scale
@@ -228,8 +228,8 @@ def teleport_to_node(
     map_id: str,
     teleport_id: str,
     *,
-    timeout: float = 45.0,
-    max_drags: int = 10,
+    timeout: float = 65.0,
+    max_drags: int = 20,
     abort_fn: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, object]:
     """Switch region if needed, pan region map to ``teleport_id``, confirm via OCR, and verify landing."""
@@ -245,14 +245,29 @@ def teleport_to_node(
     ctl.release_movement_keys()
     t0 = time.time()
 
-    # 1. Open map if currently in world HUD
+    # 1. Ensure we are in open-world HUD (dismiss stray popups/Esc menu) or already on a region map, then open M
     img = capture_client(gw=gw)
+    if not vision.check_hud_state(img).get("in_world_hud"):
+        if not locator.locate_local_map(img, detect_player=False).get("ok"):
+            for _ in range(3):
+                if vision.is_reward_popup(img):
+                    ctl.mouse_click_client(960, 935, gw=gw)
+                    time.sleep(0.55)
+                else:
+                    ctl.tap("esc", hold=0.06, after=0.55)
+                img = capture_client(gw=gw)
+                if vision.check_hud_state(img).get("in_world_hud"):
+                    break
     if vision.check_hud_state(img).get("in_world_hud"):
         ctl.tap("m", hold=0.06, after=0.95)
         img = capture_client(gw=gw)
 
-    # 2. Ensure target region map is displayed
+    # 2. Ensure target region map is displayed (retry M once if CloudShell swallowed the first tap)
     reg = locator.locate_local_map(img, map_id=map_id, detect_player=False)
+    if not reg.get("ok") and vision.check_hud_state(img).get("in_world_hud"):
+        ctl.tap("m", hold=0.08, after=1.15)
+        img = capture_client(gw=gw)
+        reg = locator.locate_local_map(img, map_id=map_id, detect_player=False)
     if not reg.get("ok"):
         # Check if currently on another region map -> click 世界地图 -> select target region
         world_ops._dismiss_map_drawer_if_open(gw)
@@ -278,7 +293,8 @@ def teleport_to_node(
         reg = locator.locate_local_map(img, map_id=map_id, detect_player=False)
 
     if not reg.get("ok"):
-        ctl.tap("esc", hold=0.06, after=0.5)
+        if not vision.check_hud_state(capture_client(gw=gw)).get("in_world_hud"):
+            ctl.tap("esc", hold=0.06, after=0.5)
         return {"ok": False, "error": f"target_region_registration_failed:{map_id}", "node": node.name}
 
     # 3. Pan viewport until target teleport icon projects inside the safe clickable area
@@ -313,13 +329,13 @@ def teleport_to_node(
     time.sleep(0.75)
     img_sel = capture_client(gw=gw)
 
-    # Check if right-hand teleport button is already visible; if not, check overlap list around click
+    # Check if right-hand teleport button is already visible; if not, check overlap list (map recenters on click)
     tp_btn = _find_ocr_text_in_roi(img_sel, "传送", (1500, 935, 1850, 1065), min_score=0.38)
     if tp_btn is None:
-        ox1 = max(80, int(click_x) - 80)
-        oy1 = max(100, int(click_y) - 210)
-        ox2 = min(1840, int(click_x) + 420)
-        oy2 = min(980, int(click_y) + 210)
+        ox1 = max(80, min(int(click_x) - 80, 960))
+        oy1 = max(100, min(int(click_y) - 210, 280))
+        ox2 = min(1840, max(int(click_x) + 420, 1650))
+        oy2 = min(980, max(int(click_y) + 210, 860))
         overlap_hit = _find_ocr_text_in_roi(img_sel, node.name, (ox1, oy1, ox2, oy2), min_score=0.38, upscale=2)
         if overlap_hit is not None:
             ctl.mouse_click_client(overlap_hit[0], overlap_hit[1], gw=gw)
@@ -329,22 +345,53 @@ def teleport_to_node(
 
     # Verify node name on drawer header (2x upscaled for crisp 720p stylized map titles)
     drawer_match = _find_ocr_text_in_roi(img_sel, node.name, (1380, 30, 1915, 240), min_score=0.35, upscale=2)
-    if tp_btn is None and drawer_match is None:
-        # Retry clicking slightly above the projected center (tall node pin icon)
-        ctl.mouse_click_client(click_x, max(120.0, click_y - 8.0), gw=gw)
-        time.sleep(0.70)
-        img_sel = capture_client(gw=gw)
-        tp_btn = _find_ocr_text_in_roi(img_sel, "传送", (1500, 935, 1850, 1065), min_score=0.38)
-        drawer_match = _find_ocr_text_in_roi(img_sel, node.name, (1380, 30, 1915, 240), min_score=0.35, upscale=2)
+    if tp_btn is None:
+        # Retry small offsets around projected pin center (dismissing accidental '标记点' pin-creation drawer)
+        for ox, oy in ((0.0, -12.0), (0.0, 10.0), (-10.0, 0.0), (10.0, 0.0)):
+            if _find_ocr_text_in_roi(img_sel, "标记点", (1380, 30, 1750, 160), min_score=0.40) is not None:
+                ctl.tap("esc", hold=0.06, after=0.45)
+            ctl.mouse_click_client(
+                max(100.0, min(1820.0, click_x + ox)),
+                max(120.0, min(960.0, click_y + oy)),
+                gw=gw,
+            )
+            time.sleep(0.70)
+            img_sel = capture_client(gw=gw)
+            tp_btn = _find_ocr_text_in_roi(img_sel, "传送", (1500, 935, 1850, 1065), min_score=0.38)
+            if tp_btn is None:
+                ox1 = max(80, min(int(click_x) - 80, 960))
+                oy1 = max(100, min(int(click_y) - 210, 280))
+                ox2 = min(1840, max(int(click_x) + 420, 1650))
+                oy2 = min(980, max(int(click_y) + 210, 860))
+                overlap_hit = _find_ocr_text_in_roi(img_sel, node.name, (ox1, oy1, ox2, oy2), min_score=0.38, upscale=2)
+                if overlap_hit is not None:
+                    ctl.mouse_click_client(overlap_hit[0], overlap_hit[1], gw=gw)
+                    time.sleep(0.65)
+                    img_sel = capture_client(gw=gw)
+                    tp_btn = _find_ocr_text_in_roi(img_sel, "传送", (1500, 935, 1850, 1065), min_score=0.38)
+            drawer_match = _find_ocr_text_in_roi(img_sel, node.name, (1380, 30, 1915, 240), min_score=0.35, upscale=2)
+            if tp_btn is not None:
+                break
 
     if tp_btn is not None:
         ctl.mouse_click_client(tp_btn[0], tp_btn[1], gw=gw)
-    else:
-        # Fallback to canonical teleport button position if OCR could not read stylized font
+    elif drawer_match is not None and _find_ocr_text_in_roi(img_sel, "标记点", (1380, 30, 1750, 160), min_score=0.40) is None:
+        # Fallback to canonical teleport button only when node drawer is confirmed (never click '创建并追踪')
         ctl.mouse_click_client(1665, 995, gw=gw)
+    else:
+        for _ in range(2):
+            if vision.check_hud_state(capture_client(gw=gw)).get("in_world_hud"):
+                break
+            ctl.tap("esc", hold=0.06, after=0.45)
+        return {
+            "ok": False,
+            "error": "teleport_node_click_missed",
+            "node": node.name,
+            "drags": drags_done,
+        }
 
     time.sleep(1.4)
-    wait_res = world_ops.wait_for_hud(timeout=max(10.0, timeout - (time.time() - t0)), poll=0.6)
+    wait_res = world_ops.wait_for_hud(timeout=max(25.0, timeout - (time.time() - t0)), poll=0.6)
     if not wait_res.get("ok"):
         return {
             "ok": False,
@@ -497,6 +544,10 @@ def collect_at_waypoint(
 
         if is_egg:
             entry_rec["showcase_dismissed"] = _dismiss_egg_showcase(gw, abort_fn=abort_fn)
+        elif "前往" in primary:
+            # Village/region exit portal triggers a loading transition
+            time.sleep(1.0)
+            entry_rec["portal_wait"] = world_ops.wait_for_hud(timeout=20.0, poll=0.5)
         elif is_tool:
             # Wait for mining/logging animation to finish and [F] list to settle
             t_wait = time.time()
@@ -572,6 +623,8 @@ def move_to_coordinate(
     max_steps: int = 65,
     sprint_above: float = 28.0,
     allow_sift: bool = True,
+    initial_hint_xy: Optional[Tuple[float, float]] = None,
+    is_transit: bool = False,
     abort_fn: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, object]:
     """Closed-loop coordinate travel in atlas pixel space using AZTD localization + bitmap-IoU heading."""
@@ -586,12 +639,14 @@ def move_to_coordinate(
     t0 = time.time()
 
     px_per_deg = 6.0 if is_cloud else 6.2
-    last_xy: Optional[Tuple[float, float]] = None
+    last_xy: Optional[Tuple[float, float]] = initial_hint_xy
     prev_xy: Optional[Tuple[float, float]] = None
     last_action_was_move = False
     last_move_dur = 0.0
     lost_streak = 0
     stuck_streak = 0
+    no_progress_streak = 0
+    best_dist = float("inf")
     no_heading_streak = 0
     side_idx = 0
     steps_taken = 0
@@ -613,8 +668,8 @@ def move_to_coordinate(
                     continue
                 return {"ok": False, "error": "not_in_world_hud", "steps": steps_taken, "track": track}
 
-            # Use fast local search around last_xy, forcing a global check every 6 steps
-            use_hint = last_xy if (last_xy is not None and step % 6 != 0) else None
+            # Use fast local search around last_xy (including step 0 if seeded), forcing a global check every 6 steps
+            use_hint = last_xy if (last_xy is not None and (step == 0 or step % 6 != 0)) else None
             loc = locator.locate_minimap(
                 frame,
                 map_id=map_id,
@@ -622,8 +677,33 @@ def move_to_coordinate(
                 search_radius=180.0 * mscale if use_hint is not None else 0.0,
                 allow_sift=False,
             )
+            # Reject spurious single-step global jumps (> 180*mscale px) when local tracking still locks
+            if (
+                use_hint is None
+                and last_xy is not None
+                and loc.get("ok")
+                and math.hypot(float(loc["x"]) - last_xy[0], float(loc["y"]) - last_xy[1]) > 180.0 * mscale
+            ):
+                loc_local = locator.locate_minimap(
+                    frame,
+                    map_id=map_id,
+                    hint_xy=last_xy,
+                    search_radius=180.0 * mscale,
+                    allow_sift=False,
+                )
+                if loc_local.get("ok"):
+                    loc = loc_local
             if not loc.get("ok") and use_hint is not None:
                 loc = locator.locate_minimap(frame, map_id=map_id, allow_sift=allow_sift)
+            elif not loc.get("ok") and last_xy is not None and use_hint is None:
+                # Global check failed on sparse terrain; fall back to continuity-constrained local search
+                loc = locator.locate_minimap(
+                    frame,
+                    map_id=map_id,
+                    hint_xy=last_xy,
+                    search_radius=180.0 * mscale,
+                    allow_sift=allow_sift,
+                )
             elif not loc.get("ok") and allow_sift:
                 loc = locator.locate_minimap(frame, map_id=map_id, allow_sift=True)
 
@@ -666,38 +746,77 @@ def move_to_coordinate(
                     "track": track,
                 }
 
-            # Only check stuck displacement after an actual forward travel step (never after a turn tap)
-            if last_xy is not None and last_action_was_move:
-                moved = math.hypot(cx - last_xy[0], cy - last_xy[1])
-                stuck_thresh = 1.2 if last_move_dur < 0.22 else 2.2
-                if moved < stuck_thresh:
-                    stuck_streak += 1
-                    if stuck_streak >= 6:
-                        return {
-                            "ok": False,
-                            "error": "stuck_unable_to_advance",
-                            "x": round(cx, 2),
-                            "y": round(cy, 2),
-                            "dist_px": round(dist, 2),
-                            "steps": steps_taken,
-                            "track": track,
-                        }
-                    if stuck_streak == 1:
-                        # First attempt: straight double-jump to climb over low ledges / tent decks
-                        _double_jump_move("w", duration=0.55, abort_fn=abort_fn)
-                    else:
-                        # Subsequent attempts: alternate left/right sidestep + double-jump to clear pillars/stilts
-                        side = "d" if (side_idx % 2 == 0) else "a"
-                        side_idx += 1
-                        _double_jump_move(f"w{side}", duration=0.70 if stuck_streak <= 3 else 0.90, abort_fn=abort_fn)
-                    time.sleep(0.25)
-                    last_xy = cur_xy
-                    last_action_was_move = True
-                    last_move_dur = 0.55
-                    steps_taken += 1
-                    continue
+            # Track best distance across ALL steps (moves + turns) to catch wall-sliding and turn-in-place loops
+            if dist < best_dist - 1.5:
+                best_dist = dist
+                no_progress_streak = 0
+                stuck_streak = 0
+            else:
+                no_progress_streak += 1
+
+            # Trigger obstacle avoidance on stalled movement OR sustained lack of progress toward target
+            moved_stall = (
+                last_xy is not None
+                and last_action_was_move
+                and math.hypot(cx - last_xy[0], cy - last_xy[1]) < (1.2 if last_move_dur < 0.22 else 2.2)
+            )
+            progress_stall = no_progress_streak >= 6 and dist > tol * 2.0
+            if moved_stall or progress_stall:
+                stuck_streak += 1
+                no_progress_streak = 0
+                if is_transit and dist <= 32.0 and stuck_streak >= 4:
+                    return {
+                        "ok": True,
+                        "arrived": True,
+                        "transit_bypass": True,
+                        "map_id": map_id,
+                        "x": round(cx, 2),
+                        "y": round(cy, 2),
+                        "dist_px": round(dist, 2),
+                        "steps": steps_taken,
+                        "elapsed_s": round(time.time() - t0, 2),
+                        "track": track,
+                    }
+                if stuck_streak >= 8:
+                    return {
+                        "ok": False,
+                        "error": "stuck_unable_to_advance",
+                        "x": round(cx, 2),
+                        "y": round(cy, 2),
+                        "dist_px": round(dist, 2),
+                        "steps": steps_taken,
+                        "track": track,
+                    }
+                if stuck_streak == 1:
+                    # First attempt: straight double-jump to climb over low ledges / tent decks
+                    _double_jump_move("w", duration=0.55, abort_fn=abort_fn)
+                elif stuck_streak in (3, 5) and map_id != "200000" and dist >= 18.0:
+                    # Back out of rock crevices/overhangs briefly before escalating to 3D flying-mount cliff hop
+                    from . import flight
+
+                    ctl.hold_keys(["s"], 0.65)
+                    time.sleep(0.15)
+                    hop_bearing = atlas_bearing(cur_xy, (target_x, target_y))
+                    hop_sec = max(1.2, min(3.0, dist / (60.0 * mscale)))
+                    flight.fly_to_bearing(
+                        hop_bearing,
+                        fly_sec=hop_sec,
+                        climb_sec=2.6,
+                        boost=True,
+                        land=True,
+                        abort_fn=abort_fn,
+                    )
                 else:
-                    stuck_streak = 0
+                    # Pure lateral sidestep + double-jump (no 'w' pushing into tent poles/trees)
+                    side = "d" if (side_idx % 2 == 0) else "a"
+                    side_idx += 1
+                    _double_jump_move(side, duration=0.85 if stuck_streak <= 3 else 1.10, abort_fn=abort_fn)
+                time.sleep(0.25)
+                last_xy = cur_xy
+                last_action_was_move = True
+                last_move_dur = 0.55
+                steps_taken += 1
+                continue
             prev_xy = last_xy
             last_xy = cur_xy
 
@@ -793,6 +912,7 @@ def run_route(
     arrive_px: Optional[float] = None,
     dry_run: bool = False,
     idle_sec: float = 0.0,
+    skip_stuck_waypoints: bool = False,
     abort_fn: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, object]:
     """Validate and execute an AzurAssistant route JSON file step by step."""
@@ -849,6 +969,11 @@ def run_route(
     step_logs: List[Dict[str, object]] = []
     ok = True
     error: Optional[str] = None
+    last_known_map: Optional[str] = None
+    last_known_xy: Optional[Tuple[float, float]] = None
+    consecutive_stuck = 0
+    skipped_waypoints = 0
+    skip_until_teleport = False
 
     try:
         for idx in range(s_idx, e_idx):
@@ -858,6 +983,13 @@ def run_route(
                 break
             pt = route.points[idx]
             pt_map_id = (pt.map or route.map).id
+            if skip_until_teleport and not pt.is_teleport:
+                skipped_waypoints += 1
+                step_logs.append({"index": idx, "name": pt.name, "map_id": pt_map_id, "kind": "waypoint", "skipped_until_teleport": True})
+                continue
+            if pt.is_teleport:
+                skip_until_teleport = False
+                consecutive_stuck = 0
             entry: Dict[str, object] = {
                 "index": idx,
                 "name": pt.name,
@@ -876,26 +1008,64 @@ def run_route(
                     ok = False
                     error = str(tp_res.get("error") or "teleport_failed")
                     break
+                land = tp_res.get("landing")
+                if isinstance(land, dict) and land.get("ok") and land.get("x") is not None and land.get("y") is not None:
+                    last_known_map = str(land.get("map_id") or tp_res.get("map_id") or pt_map_id)
+                    last_known_xy = (float(land["x"]), float(land["y"]))
+                else:
+                    last_known_map = None
+                    last_known_xy = None
             else:
-                # Tighter arrival tolerance on non-transit harvest/egg waypoints so [F] is reliably in range
+                # Tighter arrival tolerance on non-transit harvest/egg waypoints (and final point) so [F] is reliably in range
+                is_transit = pt.name in ("途径点", "路径点") and idx < (e_idx - 1)
                 eff_arrive = arrive_px
                 if eff_arrive is None:
-                    is_transit = pt.name in ("途径点", "路径点")
                     eff_arrive = (6.0 if backend.is_cloud_active() else 4.5) if is_transit else 4.5
+                init_hint = last_known_xy if last_known_map == pt_map_id else None
                 mv_res = move_to_coordinate(
                     locator,
                     pt_map_id,
                     float(pt.x),  # type: ignore[arg-type]
                     float(pt.y),  # type: ignore[arg-type]
                     arrive_px=eff_arrive,
+                    initial_hint_xy=init_hint,
+                    is_transit=is_transit,
                     abort_fn=eff_abort,
                 )
                 entry["move"] = mv_res
                 if not mv_res.get("ok"):
+                    mv_err = mv_res.get("error")
+                    if is_transit and mv_err in ("stuck_unable_to_advance", "max_steps_exceeded", "move_timeout"):
+                        entry["transit_skipped"] = True
+                        if mv_res.get("x") is not None and mv_res.get("y") is not None:
+                            last_known_map = pt_map_id
+                            last_known_xy = (float(mv_res["x"]), float(mv_res["y"]))
+                        step_logs.append(entry)
+                        continue
+                    if skip_stuck_waypoints and mv_err in (
+                        "stuck_unable_to_advance",
+                        "max_steps_exceeded",
+                        "move_timeout",
+                        "localization_lost",
+                    ):
+                        entry["skipped_stuck"] = True
+                        skipped_waypoints += 1
+                        consecutive_stuck += 1
+                        if mv_res.get("x") is not None and mv_res.get("y") is not None:
+                            last_known_map = pt_map_id
+                            last_known_xy = (float(mv_res["x"]), float(mv_res["y"]))
+                        if consecutive_stuck >= 2:
+                            skip_until_teleport = True
+                        step_logs.append(entry)
+                        continue
                     step_logs.append(entry)
                     ok = False
-                    error = str(mv_res.get("error") or "move_failed")
+                    error = str(mv_err or "move_failed")
                     break
+                consecutive_stuck = 0
+                if mv_res.get("x") is not None and mv_res.get("y") is not None:
+                    last_known_map = pt_map_id
+                    last_known_xy = (float(mv_res["x"]), float(mv_res["y"]))
                 if do_pickup:
                     pk_res = collect_at_waypoint(
                         point_name=pt.name,
@@ -921,6 +1091,7 @@ def run_route(
         "auto_pickup": do_pickup,
         "completed_points": len(step_logs),
         "planned_points": e_idx - s_idx,
+        "skipped_waypoints": skipped_waypoints,
         "elapsed_s": round(time.time() - t0, 2),
         "steps": step_logs,
     }
