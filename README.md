@@ -142,7 +142,7 @@ python azp.py route-validate routes --verify-hashes                  # 校验目
 python azp.py route-validate "routes/采蛋路线（2026_12_4）.zip" --verify-hashes  # 校验单个 .zip 路线包与图集边界
 python azp.py --backend cloud route-locate [--local-map] [--sift]    # 基于 AZTD 小地图地形 / AZMF 大地图 SIFT 定位全图坐标 (X, Y) 与朝向
 python azp.py --backend cloud route-run "routes/采蛋路线（2026_12_4）.zip" --dry-run  # 干跑预览跨区传送、走点与采集计划（不发送输入）
-python azp.py --backend cloud route-run "routes/采蛋路线（2026_12_4）.zip" --pickup --continue-on-error  # 自动跨区传送、闭环走点、二段跳越障、[F] 采集与神秘蛋弹窗关闭（支持 --start-index / --end-index / --no-teleport / --allowlist）
+python azp.py --backend cloud route-run "routes/采蛋路线（2026_12_4）.zip" --pickup --skip-stuck --continue-on-error  # 自动跨区传送、闭环走点、二段跳/3D飞行越障、[F] 采集与神秘蛋弹窗关闭（支持 --start-index / --end-index / --no-teleport / --allowlist / --skip-stuck）
 
 # 6. 支线任务自动化（长路余音 / 跨区传送 / 智能对话交物 / 闭环跟随）
 python azp.py --backend cloud quest-list --tab side --pages 2         # 打开 J 任务日志并 OCR 读取长路余音列表
