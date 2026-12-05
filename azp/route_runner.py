@@ -6,6 +6,7 @@ Supports both Windows PC (``--backend pc``) and built-in CloudShell (``--backend
 from __future__ import annotations
 
 import math
+import sys
 import time
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -245,10 +246,20 @@ def teleport_to_node(
     ctl.release_movement_keys()
     t0 = time.time()
 
-    # 1. Ensure we are in open-world HUD (dismiss stray popups/Esc menu) or already on a region map, then open M
+    # 1. Ensure we are in open-world HUD (wait for loading / dismiss stray popups/revive/Esc menu) or already on a region map, then open M
     img = capture_client(gw=gw)
-    if not vision.check_hud_state(img).get("in_world_hud"):
+    hud0 = vision.check_hud_state(img)
+    if hud0.get("loading"):
+        world_ops.wait_for_hud(timeout=20.0, poll=0.45)
+        img = capture_client(gw=gw)
+        hud0 = vision.check_hud_state(img)
+    if not hud0.get("in_world_hud"):
         if not locator.locate_local_map(img, detect_player=False).get("ok"):
+            rec = ocr_tpl.recover_anomaly(auto_confirm_repair=False)
+            if rec.get("executed") == "clicked_revive":
+                world_ops.wait_for_hud(timeout=15.0, poll=0.45)
+            img = capture_client(gw=gw)
+        if not vision.check_hud_state(img).get("in_world_hud") and not locator.locate_local_map(img, detect_player=False).get("ok"):
             for _ in range(3):
                 if vision.is_reward_popup(img):
                     ctl.mouse_click_client(960, 935, gw=gw)
@@ -666,6 +677,36 @@ def move_to_coordinate(
                     ctl.mouse_click_client(960, 935, gw=gw)
                     time.sleep(0.40)
                     continue
+                if hud.get("loading"):
+                    if world_ops.wait_for_hud(timeout=20.0, poll=0.45).get("ok"):
+                        continue
+                # Tolerate brief hit-flash / low-HP / stream-glitch HUD flickers before aborting
+                recovered_hud = False
+                for _ in range(4):
+                    time.sleep(0.45)
+                    if abort_fn is not None and abort_fn():
+                        return {"ok": False, "aborted": True, "error": "aborted", "steps": steps_taken, "track": track}
+                    frame = capture_client(gw=gw)
+                    hud = vision.check_hud_state(frame)
+                    if hud.get("in_world_hud"):
+                        recovered_hud = True
+                        break
+                    if vision.is_reward_popup(frame):
+                        ctl.mouse_click_client(960, 935, gw=gw)
+                        time.sleep(0.45)
+                        if vision.check_hud_state(capture_client(gw=gw)).get("in_world_hud"):
+                            recovered_hud = True
+                            break
+                if not recovered_hud:
+                    rec = ocr_tpl.recover_anomaly(auto_confirm_repair=False)
+                    if rec.get("executed") == "clicked_revive":
+                        world_ops.wait_for_hud(timeout=15.0, poll=0.45)
+                        last_xy = None
+                        prev_xy = None
+                    if vision.check_hud_state(capture_client(gw=gw)).get("in_world_hud"):
+                        recovered_hud = True
+                if recovered_hud:
+                    continue
                 return {"ok": False, "error": "not_in_world_hud", "steps": steps_taken, "track": track}
 
             # Use fast local search around last_xy (including step 0 if seeded), forcing a global check every 6 steps
@@ -900,6 +941,107 @@ def move_to_coordinate(
         ctl.release_movement_keys()
 
 
+# Village-exit portal path inside 夏露露村 (200000) that lands at 新芽山谷 (100000) ~(3704.6, 7695.7)
+_VILLAGE_EXIT_LANDING_XY: Tuple[float, float] = (3704.6, 7695.7)
+_VILLAGE_EXIT_WAYPOINTS: Tuple[Tuple[float, float], ...] = (
+    (1089.4, 802.6),
+    (1085.3, 913.9),
+    (1082.9, 1076.6),
+    (1109.8, 1210.3),
+    (1100.71, 1422.83),
+)
+
+
+def _log_progress(msg: str) -> None:
+    try:
+        sys.stderr.write(msg + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _bootstrap_route_start(
+    locator: RouteAtlasLocator,
+    pt_map_id: str,
+    target_x: float,
+    target_y: float,
+    *,
+    abort_fn: Optional[Callable[[], bool]] = None,
+) -> Optional[Dict[str, object]]:
+    """Bring the player near a route's first non-teleport waypoint if starting on another map or far away.
+
+    Handles the common AzurAssistant pattern where a 新芽山谷 (100000) route begins at
+    ``出村后的传送点位`` (~3704.6, 7695.7) without an explicit teleport step by exiting
+    夏露露村 (200000) via the south gate portal. Otherwise teleports to the nearest
+    same-map Star Vein when it is closer than the current position.
+    """
+    amap = locator.catalog.get_map(pt_map_id)
+    if amap is None:
+        return None
+    mscale = max(0.5, float(amap.movement_scale))
+    gw = focus_game()
+    frame = capture_client(gw=gw)
+    cur = locator.locate_minimap(frame, allow_sift=False)
+    cur_map = str(cur.get("map_id") or "") if cur.get("ok") else ""
+    cur_dist = (
+        math.hypot(float(cur["x"]) - target_x, float(cur["y"]) - target_y)
+        if cur.get("ok") and cur_map == pt_map_id and cur.get("x") is not None and cur.get("y") is not None
+        else float("inf")
+    )
+    if cur_map == pt_map_id and cur_dist <= 350.0 * mscale:
+        return None
+
+    # Special case: 新芽山谷 village-exit landing (出村后的传送点位)
+    if (
+        pt_map_id == "100000"
+        and math.hypot(target_x - _VILLAGE_EXIT_LANDING_XY[0], target_y - _VILLAGE_EXIT_LANDING_XY[1]) <= 350.0
+        and locator.catalog.get_map("200000") is not None
+    ):
+        _log_progress("[route] bootstrap: exiting 夏露露村 (200000) to reach 出村后的传送点位")
+        if cur_map != "200000":
+            tp_res = teleport_to_node(locator, "200000", "village-star-node", abort_fn=abort_fn)
+            if not tp_res.get("ok"):
+                return {"ok": False, "action": "bootstrap_village_exit", "error": tp_res.get("error")}
+        hint_xy: Optional[Tuple[float, float]] = None
+        for wx, wy in _VILLAGE_EXIT_WAYPOINTS:
+            mv = move_to_coordinate(
+                locator,
+                "200000",
+                wx,
+                wy,
+                arrive_px=12.0 if (wx, wy) != _VILLAGE_EXIT_WAYPOINTS[-1] else 7.0,
+                initial_hint_xy=hint_xy,
+                is_transit=(wx, wy) != _VILLAGE_EXIT_WAYPOINTS[-1],
+                abort_fn=abort_fn,
+            )
+            if mv.get("x") is not None and mv.get("y") is not None:
+                hint_xy = (float(mv["x"]), float(mv["y"]))
+            # Check if walking onto the portal auto-transitioned or triggered [F] 前往
+            if not mv.get("ok") and mv.get("error") == "not_in_world_hud":
+                world_ops.wait_for_hud(timeout=20.0, poll=0.5)
+                break
+        # Interact with exit portal [F] 前往新芽山谷 if still in 200000
+        post_frame = capture_client(gw=gw)
+        post_loc = locator.locate_minimap(post_frame, allow_sift=False)
+        if not (post_loc.get("ok") and str(post_loc.get("map_id")) == "100000"):
+            collect_at_waypoint(point_name="前往新芽山谷", allowlist=["前往", "新芽山谷"], max_actions=3, abort_fn=abort_fn)
+            world_ops.wait_for_hud(timeout=20.0, poll=0.5)
+        land = locator.locate_minimap(capture_client(gw=gw), map_id="100000", allow_sift=False)
+        return {"ok": bool(land.get("ok")), "action": "bootstrap_village_exit", "landing": land}
+
+    # General fallback: nearest same-map Star Vein
+    candidates = [t for t in amap.teleports if t.arrival_map_id == pt_map_id]
+    if not candidates:
+        return None
+    nearest = min(candidates, key=lambda t: math.hypot(t.x - target_x, t.y - target_y))
+    tp_dist = math.hypot(nearest.x - target_x, nearest.y - target_y)
+    if cur_map != pt_map_id or tp_dist + 120.0 * mscale < cur_dist:
+        _log_progress(f"[route] bootstrap: teleporting to nearest node {nearest.id} ({nearest.name}) dist={tp_dist:.0f}px")
+        tp_res = teleport_to_node(locator, pt_map_id, nearest.id, abort_fn=abort_fn)
+        return {"ok": bool(tp_res.get("ok")), "action": "bootstrap_nearest_teleport", "teleport_id": nearest.id, "result": tp_res}
+    return None
+
+
 def run_route(
     route_path: str,
     *,
@@ -976,6 +1118,7 @@ def run_route(
     skip_until_teleport = False
 
     try:
+        _log_progress(f"[route] START {route.name} ({e_idx - s_idx} pts, pickup={do_pickup})")
         for idx in range(s_idx, e_idx):
             if eff_abort is not None and eff_abort():
                 ok = False
@@ -983,6 +1126,21 @@ def run_route(
                 break
             pt = route.points[idx]
             pt_map_id = (pt.map or route.map).id
+            if idx == s_idx and not pt.is_teleport and not no_teleport:
+                boot = _bootstrap_route_start(
+                    locator,
+                    pt_map_id,
+                    float(pt.x),  # type: ignore[arg-type]
+                    float(pt.y),  # type: ignore[arg-type]
+                    abort_fn=eff_abort,
+                )
+                if boot is not None:
+                    land = boot.get("landing") or (
+                        boot.get("result", {}).get("landing") if isinstance(boot.get("result"), dict) else None
+                    )
+                    if isinstance(land, dict) and land.get("ok") and land.get("x") is not None and land.get("y") is not None:
+                        last_known_map = str(land.get("map_id") or pt_map_id)
+                        last_known_xy = (float(land["x"]), float(land["y"]))
             if skip_until_teleport and not pt.is_teleport:
                 skipped_waypoints += 1
                 step_logs.append({"index": idx, "name": pt.name, "map_id": pt_map_id, "kind": "waypoint", "skipped_until_teleport": True})
@@ -1002,6 +1160,7 @@ def run_route(
                     step_logs.append(entry)
                     continue
                 tp_res = teleport_to_node(locator, pt_map_id, str(pt.teleport_id), abort_fn=eff_abort)
+                _log_progress(f"[route] {route.name} [{idx+1}/{e_idx}] TP {pt.teleport_id} ok={tp_res.get('ok')} err={tp_res.get('error')}")
                 entry["result"] = tp_res
                 step_logs.append(entry)
                 if not tp_res.get("ok"):
@@ -1036,6 +1195,7 @@ def run_route(
                 if not mv_res.get("ok"):
                     mv_err = mv_res.get("error")
                     if is_transit and mv_err in ("stuck_unable_to_advance", "max_steps_exceeded", "move_timeout"):
+                        _log_progress(f"[route] {route.name} [{idx+1}/{e_idx}] WP {pt.name} transit_skipped err={mv_err}")
                         entry["transit_skipped"] = True
                         if mv_res.get("x") is not None and mv_res.get("y") is not None:
                             last_known_map = pt_map_id
@@ -1047,14 +1207,16 @@ def run_route(
                         "max_steps_exceeded",
                         "move_timeout",
                         "localization_lost",
+                        "not_in_world_hud",
                     ):
+                        _log_progress(f"[route] {route.name} [{idx+1}/{e_idx}] WP {pt.name} skipped_stuck err={mv_err}")
                         entry["skipped_stuck"] = True
                         skipped_waypoints += 1
                         consecutive_stuck += 1
                         if mv_res.get("x") is not None and mv_res.get("y") is not None:
                             last_known_map = pt_map_id
                             last_known_xy = (float(mv_res["x"]), float(mv_res["y"]))
-                        if consecutive_stuck >= 2:
+                        if consecutive_stuck >= 2 or mv_err == "not_in_world_hud":
                             skip_until_teleport = True
                         step_logs.append(entry)
                         continue
@@ -1078,6 +1240,10 @@ def run_route(
                         ok = False
                         error = "aborted"
                         break
+                _log_progress(
+                    f"[route] {route.name} [{idx+1}/{e_idx}] WP {pt.name} ok=True dist={mv_res.get('dist_px')} "
+                    f"steps={mv_res.get('steps')} picked={entry.get('pickup', {}).get('count', 0)}"
+                )
                 step_logs.append(entry)
     finally:
         ctl.release_movement_keys()

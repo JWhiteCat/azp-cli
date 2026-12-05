@@ -515,6 +515,56 @@ def _test_runner_logic_and_mocks(assets_dir: str) -> None:
         assert callable(mp.parse_args(argv).func), argv
 
 
+def _test_bootstrap_and_hud_recovery(assets_dir: str) -> None:
+    catalog = route_schema.load_atlas_catalog(assets_dir)
+    locator = route_atlas.RouteAtlasLocator(catalog)
+    fake_world = Image.new("RGB", (1920, 1080), (40, 80, 45))
+
+    # 1. Transient 1-frame HUD flicker must recover instead of aborting with not_in_world_hud
+    hud_seq = iter([{"in_world_hud": False, "loading": False}, {"in_world_hud": True, "loading": False}])
+    with (
+        mock.patch.object(route_runner, "focus_game", return_value=object()),
+        mock.patch.object(route_runner, "capture_client", return_value=fake_world),
+        mock.patch.object(route_runner.vision, "check_hud_state", side_effect=lambda _f: next(hud_seq, {"in_world_hud": True})),
+        mock.patch.object(route_runner.vision, "is_reward_popup", return_value=False),
+        mock.patch.object(route_runner.time, "sleep", return_value=None),
+        mock.patch.object(locator, "locate_minimap", return_value={"ok": True, "map_id": "100000", "x": 965.0, "y": 880.0, "facing_deg": 90.0}),
+        mock.patch.object(route_runner.ctl, "release_movement_keys"),
+    ):
+        mv = route_runner.move_to_coordinate(locator, "100000", 965.0, 880.0, arrive_px=5.0)
+        assert mv["ok"] is True and mv["arrived"] is True, mv
+
+    # 2. Persistent non-HUD (e.g. revive screen) invokes ocr_tpl.recover_anomaly and resumes cleanly
+    hud_calls = {"n": 0}
+    def _hud_after_revive(_f):
+        hud_calls["n"] += 1
+        return {"in_world_hud": hud_calls["n"] >= 6, "loading": False}
+
+    with (
+        mock.patch.object(route_runner, "focus_game", return_value=object()),
+        mock.patch.object(route_runner, "capture_client", return_value=fake_world),
+        mock.patch.object(route_runner.vision, "check_hud_state", side_effect=_hud_after_revive),
+        mock.patch.object(route_runner.vision, "is_reward_popup", return_value=False),
+        mock.patch.object(route_runner.time, "sleep", return_value=None),
+        mock.patch.object(route_runner.ocr_tpl, "recover_anomaly", return_value={"ok": True, "executed": "clicked_revive"}) as m_rec,
+        mock.patch.object(route_runner.world_ops, "wait_for_hud", return_value={"ok": True}) as m_wait,
+        mock.patch.object(locator, "locate_minimap", return_value={"ok": True, "map_id": "100000", "x": 965.0, "y": 880.0, "facing_deg": 90.0}),
+        mock.patch.object(route_runner.ctl, "release_movement_keys"),
+    ):
+        mv2 = route_runner.move_to_coordinate(locator, "100000", 965.0, 880.0, arrive_px=5.0)
+        assert mv2["ok"] is True and m_rec.called and m_wait.called, mv2
+
+    # 3. _bootstrap_route_start teleports to nearest same-map Star Vein when starting far from point 0
+    with (
+        mock.patch.object(route_runner, "focus_game", return_value=object()),
+        mock.patch.object(route_runner, "capture_client", return_value=fake_world),
+        mock.patch.object(locator, "locate_minimap", return_value={"ok": True, "map_id": "100000", "x": 100.0, "y": 100.0}),
+        mock.patch.object(route_runner, "teleport_to_node", return_value={"ok": True, "landing": {"ok": True, "map_id": "100000", "x": 940.0, "y": 880.0}}) as m_tp,
+    ):
+        boot = route_runner._bootstrap_route_start(locator, "100000", 960.0, 900.0)
+        assert boot is not None and boot["ok"] is True and boot["action"] == "bootstrap_nearest_teleport" and m_tp.called, boot
+
+
 def run_tests() -> None:
     atlas_rgb = _make_synthetic_atlas_image(2048, 2048, seed=17)
     with tempfile.TemporaryDirectory() as assets_dir:
@@ -522,6 +572,7 @@ def run_tests() -> None:
         _test_schema_and_validation(assets_dir)
         _test_atlas_aztd_and_azmf(assets_dir, atlas_rgb)
         _test_runner_logic_and_mocks(assets_dir)
+        _test_bootstrap_and_hud_recovery(assets_dir)
     print("ALL_ROUTE_TESTS_PASSED")
 
 
